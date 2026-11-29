@@ -27,6 +27,52 @@
 #include "RowColViews.h"
 #include "State.h"
 
+/* True when fixing column col anywhere inside an interval of the given width
+   is negligible: the shift of each of its rows is below FEAS_TOL, both in
+   absolute terms and relative to every other coefficient of the row. A later
+   step that uses such a row for another column divides the shift by that
+   column's coefficient, so a shift that is small only in absolute terms can
+   become a large error. */
+bool is_fixing_negligible(const Constraints *constraints, int col, double width)
+{
+    if (width > FEAS_TOL)
+    {
+        return false;
+    }
+
+    const Matrix *A = constraints->A;
+    const Matrix *AT = constraints->AT;
+    const RowTag *row_tags = constraints->row_tags;
+    const ColTag *col_tags = constraints->col_tags;
+
+    for (int ii = AT->p[col].start; ii < AT->p[col].end; ++ii)
+    {
+        int row = AT->i[ii];
+        if (HAS_TAG(row_tags[row], R_TAG_INACTIVE))
+        {
+            continue;
+        }
+
+        double shift = ABS(AT->x[ii]) * width;
+        if (shift > FEAS_TOL)
+        {
+            return false;
+        }
+
+        for (int jj = A->p[row].start; jj < A->p[row].end; ++jj)
+        {
+            int j = A->i[jj];
+            if (j != col && !HAS_TAG(col_tags[j], C_TAG_INACTIVE) &&
+                shift > FEAS_TOL * ABS(A->x[jj]))
+            {
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
 PresolveStatus fix_col(Problem *prob, int col, double val)
 {
     Constraints *constraints = prob->constraints;
@@ -194,7 +240,7 @@ PresolveStatus update_lb_with_row(Constraints *constraints, int col, double new_
     bool is_lb_inf = HAS_TAG(*col_tag, C_TAG_LB_INF);
 
     // update the lower bound if it is tighter
-    if (is_lb_inf || new_lb >= lb + FEAS_TOL)
+    if (is_lb_inf || new_lb > lb)
     {
         const Matrix *AT = constraints->AT;
         const double *vals = AT->x + AT->p[col].start;
@@ -214,10 +260,12 @@ PresolveStatus update_lb_with_row(Constraints *constraints, int col, double new_
         save_retrieval_bound_change_the_row(data->postsolve_info, row, row_cols,
                                             row_vals, row_len, 1);
 
-        // TODO: should we check for variable fixing here? And we could potentially
-        // get rid of remove_variables_with_close_bounds from trivial presolve
-        // and just run it once in the beginning? But we don't have access to ck
-        // here.
+        // check for fixed variable
+        if (!HAS_TAG(*col_tag, C_TAG_UB_INF) &&
+            (new_lb >= ub || IS_EQUAL_REL(new_lb, ub)))
+        {
+            iVec_append(data->equal_bound_cols, col);
+        }
     }
 
     return UNCHANGED;
@@ -254,7 +302,7 @@ PresolveStatus update_ub_with_row(Constraints *constraints, int col, double new_
     bool is_ub_inf = HAS_TAG(*col_tag, C_TAG_UB_INF);
 
     // update the upper bound if it is tighter
-    if (is_ub_inf || new_ub <= ub - FEAS_TOL)
+    if (is_ub_inf || new_ub < ub)
     {
         const Matrix *AT = constraints->AT;
         const double *vals = AT->x + AT->p[col].start;
@@ -275,9 +323,12 @@ PresolveStatus update_ub_with_row(Constraints *constraints, int col, double new_
         save_retrieval_bound_change_the_row(data->postsolve_info, row, row_cols,
                                             row_vals, row_len, 1);
 
-        // TODO: should we check for variable fixing here? And we could potentially
-        // get rid of remove_variables_with_close_bounds from trivial presolve
-        // and just run it once in the beginning?
+        // check for fixed variable
+        if (!HAS_TAG(*col_tag, C_TAG_LB_INF) &&
+            (new_ub <= lb || IS_EQUAL_REL(new_ub, lb)))
+        {
+            iVec_append(data->equal_bound_cols, col);
+        }
     }
 
     return UNCHANGED;

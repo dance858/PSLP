@@ -36,9 +36,10 @@ typedef PresolveStatus (*BoundUpdater)(double, double *, double, int, ColTag *,
 /* This function tries to tighten bounds of variables appearing in rows
    listed in data->updated_activities. We always tight infinite bounds, and
    if finite_bound_tightening is true we also tight finite bounds. We reject too
-   small bound changes. When an implied bound is not an integer, we loosen
-   the bound by the derived bound by 'BOUND_MARGINAL'. Note that this
-   function implicitly takes care of forced rows.
+   small bound changes. An implied bound is stored widened by the rounding
+   error of its computation: a few eps times the magnitudes of the row's
+   terms, divided by the coefficient. An integral implied bound is stored
+   exactly. Note that this function implicitly takes care of forced rows.
 
    The function returns INFEASIBLE if infeasibility was discovered and
    otherwise UNCHANGED, even if the problem was reduced. This is a design
@@ -55,7 +56,8 @@ PresolveStatus propagate_primal(struct Problem *prob, bool finite_bound_tighteni
 
 /* This function uses the row defined by 'row' to tighten bounds of variables
    appearing in the row. The arguments arg1 and arg2 are passed to the bound
-   updaters.
+   updaters. If *recompute is true, the min and max of act are not read;
+   they are computed from the bounds instead.
 
     We expose this function because it is used in primal
     propagation and will be used dual propagation. In primal propagation we use
@@ -69,12 +71,10 @@ PresolveStatus propagate_primal(struct Problem *prob, bool finite_bound_tighteni
 
     and in dual propagation we'll use it differently.
 : */
-PresolveStatus bound_tightening_single_row(const struct ConstRowView *row,
-                                           const struct Activity *act,
-                                           struct Problem *problem,
-                                           struct Bound *bounds, ColTag *col_tags,
-                                           void *arg1, BoundUpdater updater_lb,
-                                           BoundUpdater updater_ub);
+PresolveStatus bound_tightening_single_row(
+    const struct ConstRowView *row, const struct Activity *act,
+    struct Problem *problem, struct Bound *bounds, ColTag *col_tags, void *arg1,
+    BoundUpdater updater_lb, BoundUpdater updater_ub, const bool *recompute);
 
 void remove_redundant_bounds(struct Constraints *constraints);
 #endif // PRIMAL_PROPAGATION_H

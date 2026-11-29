@@ -61,10 +61,36 @@ void run_debugger(const Constraints *constraints, bool finished)
     }
 }
 
+void verify_equal_bounds_queued(const Constraints *constraints)
+{
+    const State *data = constraints->state;
+
+    for (int k = 0; k < (int) constraints->n; ++k)
+    {
+        if (data->col_sizes[k] <= 0 ||
+            HAS_TAG(constraints->col_tags[k],
+                    (C_TAG_INACTIVE | C_TAG_LB_INF | C_TAG_UB_INF)))
+        {
+            continue;
+        }
+
+        double lb = constraints->bounds[k].lb, ub = constraints->bounds[k].ub;
+        if (lb >= ub || IS_EQUAL_REL(lb, ub))
+        {
+            PSLP_ASSERT(iVec_contains(data->equal_bound_cols, k));
+        }
+    }
+}
+
 void run_debugger_problem(const Problem *prob, bool finished)
 {
     run_debugger(prob->constraints, finished);
     verify_P(prob, finished);
+    if (!finished)
+    {
+        verify_equal_bounds_queued(prob->constraints);
+    }
+
     if (finished)
     {
         PSLP_ASSERT(empty_cols_drained(prob));
@@ -302,7 +328,7 @@ void verify_no_duplicates_ptr(const int *data, size_t len)
     }
 }
 
-void verify_nonnegative_iVec(const iVec *vec)
+static void verify_nonnegative_iVec(const iVec *vec)
 {
     for (size_t i = 0; i < vec->len; ++i)
     {
@@ -883,11 +909,11 @@ void verify_row_states(const Activity *acts, const iVec *updated_activities)
 
 void run_debugger_stats_consistency_check(const PresolveStats *stats)
 {
-    size_t total_removed = stats->nnz_removed_trivial + stats->nnz_removed_fast +
-                           stats->nnz_removed_primal_propagation +
-                           stats->nnz_removed_parallel_rows +
-                           stats->nnz_removed_parallel_cols +
-                           stats->nnz_removed_lp_fold + stats->nnz_removed_cones;
+    size_t total_removed =
+        stats->nnz_removed_trivial + stats->nnz_removed_fast +
+        stats->nnz_removed_primal_propagation + stats->nnz_removed_parallel_rows +
+        stats->nnz_removed_parallel_cols + stats->nnz_removed_lp_fold +
+        stats->nnz_removed_cones + stats->nnz_removed_row_differencing;
 
     PSLP_ASSERT(stats->nnz_original - stats->nnz_reduced == total_removed);
 

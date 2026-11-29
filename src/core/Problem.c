@@ -160,16 +160,6 @@ bool P_row_has_diagonal(const Matrix *P, const int *P_row_sizes, int k)
     return sorted_find(P->i + P->p[k].start, P_row_sizes[k], k) >= 0;
 }
 
-/* c + upd, snapped to zero when the sum is rounding noise relative to its
-   terms. An exact cancellation leaves a residue whose sign is noise, and
-   downstream sign tests (e.g. the unboundedness check in process_colston_ineq)
-   must never see it. */
-static double add_cancelling(double c, double upd)
-{
-    double sum = c + upd;
-    return (ABS(sum) <= CANCEL_TOL_REL * MAX(ABS(c), ABS(upd))) ? 0.0 : sum;
-}
-
 void fix_var_in_obj(Problem *prob, int col, double value)
 {
     Objective *obj = prob->obj;
@@ -244,7 +234,7 @@ void sub_var_in_obj(Problem *prob, const double *vals, const int *cols, int len,
 void sub_var_in_obj_dton(Objective *obj, int subst, int stay, double mult,
                          double shift)
 {
-    obj->c[stay] += mult * obj->c[subst];
+    obj->c[stay] = add_cancelling(obj->c[stay], mult * obj->c[subst]);
     obj->offset += shift * obj->c[subst];
     obj->c[subst] = 0.0;
 }
@@ -258,7 +248,7 @@ void sub_diag_var_in_obj_dton(Problem *prob, int k, int t, double mult, double s
     double Pkk = P->x[P->p[k].start];
 
     /* (1/2) P_kk x_k^2 + c_k x_k with x_k = shift + mult x_t */
-    obj->c[t] += mult * (obj->c[k] + Pkk * shift);
+    obj->c[t] = add_cancelling(obj->c[t], mult * (obj->c[k] + Pkk * shift));
     obj->offset += shift * (obj->c[k] + 0.5 * Pkk * shift);
     obj->c[k] = 0.0;
 

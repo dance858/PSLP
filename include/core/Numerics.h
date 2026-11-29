@@ -22,14 +22,15 @@
 #include <math.h>
 
 #define FEAS_TOL 1e-6
-#define BOUND_MARGINAL 0.5 * FEAS_TOL
-#define ZERO_TOL 1e-10
 #define CANCEL_TOL_REL 1e-12
+/* relative tolerance under which two rows (or two columns) count as parallel */
+#define PARALLEL_TOL_REL 1e-6
 /* relative tolerance under which an updated diagonal entry of P counts as zero
    (the 2x2 principal minors of an input P are only PSD up to rounding) */
 #define P_DIAG_CANCEL_TOL_REL 1e-9
 #define ZERO_TOL_DUAL_POSTSOLVE 1e-6
 #define HUGE_VAL_PS 1e7
+#define ACT_RECOMPUTE_RATIO 100.0
 
 // used for model clean up according to Gurobi paper
 #define CLEAN1 1e-3
@@ -59,6 +60,25 @@
    where any tolerance changes the problem itself, such as merging parallel
    columns, which keeps only one of the two costs. */
 #define IS_EQUAL_REL(x, y) (ABS((x) - (y)) <= CANCEL_TOL_REL * MAX(ABS(x), ABS(y)))
+
+/* a - b, set to zero when it is rounding noise relative to the two operands.
+   A difference that small carries no information, and once stored nothing can
+   tell it from a real value. */
+static inline double sub_cancelling(double a, double b)
+{
+    double d = a - b;
+    return (ABS(d) <= CANCEL_TOL_REL * MAX(ABS(a), ABS(b))) ? 0.0 : d;
+}
+
+/* a + b, set to zero when it is rounding noise relative to the two operands.
+   An exact cancellation leaves a residue whose sign is noise, and downstream
+   sign tests (e.g. the unboundedness check in process_colston_ineq) must never
+   see it. */
+static inline double add_cancelling(double a, double b)
+{
+    double s = a + b;
+    return (ABS(s) <= CANCEL_TOL_REL * MAX(ABS(a), ABS(b))) ? 0.0 : s;
+}
 
 /* Tolerance of an infeasibility verdict: FEAS_TOL near zero, relative to the
    larger magnitude beyond one. */

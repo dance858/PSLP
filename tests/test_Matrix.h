@@ -7,6 +7,7 @@
 #include "glbopts.h"
 #include "minunit.h"
 #include "test_macros.h"
+#include "thread_pool.h"
 #include <limits.h>
 #include <stdio.h>
 
@@ -16,6 +17,7 @@ int counter_matrix = 0;
 Test 0: matrix_new: allocation and free of a matrix.
 Test 1: transpose: transpose a matrix.
 Test 2: transpose_into: transpose into an over-allocated matrix, twice.
+transpose_parallel: same result as transpose for several pool sizes.
 Test 2-14:  shiftRow
 Then some adhoc tests.
 */
@@ -92,7 +94,7 @@ static char *test_2_matrix()
         AT->i[p] = -7;
         AT->x[p] = -7.0;
     }
-    transpose_into(A, AT, work_n_cols);
+    transpose_into(A, AT, work_n_cols, NULL);
 
     double AT_vals_correct[] = {1, 3, -1, 1, 1, 2, 1, 1, 1, 1, 1};
     int AT_cols_correct[] = {0, 3, 0, 1, 3, 0, 1, 4, 5, 1, 2};
@@ -111,7 +113,7 @@ static char *test_2_matrix()
     // row 0 of A loses its last entry (column 2); transpose again in place
     A->p[0].end -= 1;
     A->nnz -= 1;
-    transpose_into(A, AT, work_n_cols);
+    transpose_into(A, AT, work_n_cols, NULL);
 
     double AT_vals_2[] = {1, 3, -1, 1, 1, 1, 1, 1, 1, 1};
     int AT_cols_2[] = {0, 3, 0, 1, 3, 1, 4, 5, 1, 2};
@@ -188,6 +190,110 @@ static char *test_diagonal_matrix()
     return 0;
 }
 
+/* transpose_parallel gives the same matrix as transpose, for a matrix above the
+   parallel threshold and pools of one, two and eight threads, and falls back
+   to transpose without a pool. */
+static char *test_transpose_parallel()
+{
+    Matrix *A = random_matrix_new(3000, 5000, 0.1);
+    mu_assert("random matrix", A != NULL && A->nnz >= 1000000);
+    int *work_n_cols = (int *) ps_malloc(A->n, sizeof(int));
+    const size_t tail = 7;
+    Matrix *ref = transpose(A, work_n_cols, tail);
+    mu_assert("reference transpose", ref != NULL);
+
+    const int n_workers[] = {-1, 0, 1, 7}; /* -1: no pool */
+    for (int k = 0; k < 4; ++k)
+    {
+        ThreadPool *pool = n_workers[k] < 0 ? NULL : thread_pool_new(n_workers[k]);
+        mu_assert("pool", n_workers[k] < 0 || pool != NULL);
+        Matrix *AT = transpose_parallel(A, work_n_cols, tail, pool);
+        mu_assert("parallel transpose", AT != NULL);
+        mu_assert("dimensions", AT->m == ref->m && AT->n == ref->n &&
+                                    AT->nnz == ref->nnz &&
+                                    AT->n_alloc == ref->n_alloc);
+        mu_assert("row pointers",
+                  memcmp(AT->p, ref->p, (ref->m + 1) * sizeof(RowRange)) == 0);
+        mu_assert("column indices",
+                  memcmp(AT->i, ref->i, ref->nnz * sizeof(int)) == 0);
+        mu_assert("values", memcmp(AT->x, ref->x, ref->nnz * sizeof(double)) == 0);
+        free_matrix(AT);
+        thread_pool_free(pool);
+    }
+
+    free_matrix(ref);
+    free_matrix(A);
+    PS_FREE(work_n_cols);
+    return 0;
+}
+
+/* matrix_new_parallel gives the same matrix as matrix_new on input with
+   explicit zeros, for pools of one, two and eight threads. */
+static char *test_matrix_new_parallel()
+{
+    Matrix *R = random_matrix_new(1000, 2000, 0.2);
+    mu_assert("random matrix", R != NULL && R->nnz >= 300000);
+    /* pack R into plain CSR arrays: matrix_new has dropped the zeros that
+       rand() produced, so the rows of R need not be contiguous */
+    size_t nnz = R->nnz;
+    double *Ax = (double *) ps_malloc(nnz, sizeof(double));
+    int *Ai = (int *) ps_malloc(nnz, sizeof(int));
+    int *Ap = (int *) ps_malloc(R->m + 1, sizeof(int));
+    Ap[0] = 0;
+    for (size_t i = 0; i < R->m; ++i)
+    {
+        size_t len = (size_t) (R->p[i].end - R->p[i].start);
+        memcpy(Ax + Ap[i], R->x + R->p[i].start, len * sizeof(double));
+        memcpy(Ai + Ap[i], R->i + R->p[i].start, len * sizeof(int));
+        Ap[i + 1] = Ap[i] + (int) len;
+    }
+    mu_assert("packed rows", (size_t) Ap[R->m] == nnz);
+    for (size_t j = 0; j < nnz; j += 7)
+    {
+        Ax[j] = 0.0;
+    }
+    /* a row of zeros only */
+    for (int j = Ap[500]; j < Ap[501]; ++j)
+    {
+        Ax[j] = 0.0;
+    }
+
+    Matrix *ref = matrix_new(Ax, Ai, Ap, R->m, R->n, nnz);
+    mu_assert("reference", ref != NULL && ref->nnz < nnz);
+
+    const int n_workers[] = {0, 1, 7};
+    for (int k = 0; k < 3; ++k)
+    {
+        ThreadPool *pool = thread_pool_new(n_workers[k]);
+        mu_assert("pool", pool != NULL);
+        Matrix *A = matrix_new_parallel(Ax, Ai, Ap, R->m, R->n, nnz, pool);
+        mu_assert("parallel copy", A != NULL);
+        mu_assert("dimensions", A->m == ref->m && A->n == ref->n &&
+                                    A->nnz == ref->nnz &&
+                                    A->n_alloc == ref->n_alloc);
+        mu_assert("row pointers",
+                  memcmp(A->p, ref->p, (ref->m + 1) * sizeof(RowRange)) == 0);
+        for (size_t i = 0; i < ref->m; ++i)
+        {
+            int start = ref->p[i].start;
+            size_t len = (size_t) (ref->p[i].end - start);
+            mu_assert("column indices",
+                      memcmp(A->i + start, ref->i + start, len * sizeof(int)) == 0);
+            mu_assert("values", memcmp(A->x + start, ref->x + start,
+                                       len * sizeof(double)) == 0);
+        }
+        free_matrix(A);
+        thread_pool_free(pool);
+    }
+
+    free_matrix(ref);
+    free_matrix(R);
+    PS_FREE(Ax);
+    PS_FREE(Ai);
+    PS_FREE(Ap);
+    return 0;
+}
+
 static const char *all_tests_matrix()
 {
     mu_run_test(test_0_matrix, counter_matrix);
@@ -195,6 +301,8 @@ static const char *all_tests_matrix()
     mu_run_test(test_2_matrix, counter_matrix);
     mu_run_test(test_20_matrix, counter_matrix);
     mu_run_test(test_diagonal_matrix, counter_matrix);
+    mu_run_test(test_transpose_parallel, counter_matrix);
+    mu_run_test(test_matrix_new_parallel, counter_matrix);
     return 0;
 }
 

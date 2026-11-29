@@ -1377,6 +1377,145 @@ static char *test_18_parallel_rows()
     return 0;
 }
 
+/* An equality parallel to an inequality whose scaled side differs only by
+   rounding:
+       x + y + z >= 0.1
+       3x + 3y + 3z = 0.3        x, y, z >= 0
+   0.3 * (1/3) is 0.09999999999999999 < 0.1 and 0.1 * 3 is 0.30000000000000004
+   > 0.3, so an exact comparison of the sides declares the pair infeasible.
+   The costs differ so that the fold does not merge the columns first. The
+   inequality comes first: the check before the swap is exercised. */
+static char *test_19_parallel_rows_eq_ineq_rounding()
+{
+    double Ax[] = {1, 1, 1, 3, 3, 3};
+    int Ai[] = {0, 1, 2, 0, 1, 2};
+    int Ap[] = {0, 3, 6};
+    double lhs[] = {0.1, 0.3};
+    double rhs[] = {INF, 0.3};
+    double lbs[] = {0, 0, 0};
+    double ubs[] = {INF, INF, INF};
+    double c[] = {1, 2, 3}; /* distinct, or the fold merges the three columns */
+
+    Settings *stgs = default_settings();
+    stgs->verbose = false;
+    Presolver *presolver =
+        new_presolver(Ax, Ai, Ap, 2, 3, 6, lhs, rhs, lbs, ubs, c, stgs);
+    PresolveStatus status = run_presolver(presolver);
+    mu_assert("feasible", (status & INFEASIBLE) == 0);
+
+    PS_FREE(stgs);
+    free_presolver(presolver);
+    return 0;
+}
+
+/* The same pair with the equality first: the main comparison is exercised. */
+static char *test_20_parallel_rows_eq_ineq_rounding_swapped()
+{
+    double Ax[] = {3, 3, 3, 1, 1, 1};
+    int Ai[] = {0, 1, 2, 0, 1, 2};
+    int Ap[] = {0, 3, 6};
+    double lhs[] = {0.3, 0.1};
+    double rhs[] = {0.3, INF};
+    double lbs[] = {0, 0, 0};
+    double ubs[] = {INF, INF, INF};
+    double c[] = {1, 2, 3}; /* distinct, or the fold merges the three columns */
+
+    Settings *stgs = default_settings();
+    stgs->verbose = false;
+    Presolver *presolver =
+        new_presolver(Ax, Ai, Ap, 2, 3, 6, lhs, rhs, lbs, ubs, c, stgs);
+    PresolveStatus status = run_presolver(presolver);
+    mu_assert("feasible", (status & INFEASIBLE) == 0);
+
+    PS_FREE(stgs);
+    free_presolver(presolver);
+    return 0;
+}
+
+/* Two parallel equalities with large sides that agree up to rounding:
+       x + y + z = 1e9
+       3x + 3y + 3z = 3e9 + 3e-5        x, y, z >= 0
+   The scaled sides differ by 1e-5, which is 1e-14 relative to the sides, so
+   the pair is not infeasible. The costs differ so that the fold does not merge
+   the columns first. */
+static char *test_21_parallel_rows_eq_eq_large_sides()
+{
+    double Ax[] = {1, 1, 1, 3, 3, 3};
+    int Ai[] = {0, 1, 2, 0, 1, 2};
+    int Ap[] = {0, 3, 6};
+    double lhs[] = {1e9, 3e9 + 3e-5};
+    double rhs[] = {1e9, 3e9 + 3e-5};
+    double lbs[] = {0, 0, 0};
+    double ubs[] = {INF, INF, INF};
+    double c[] = {1, 2, 3}; /* distinct, or the fold merges the three columns */
+
+    Settings *stgs = default_settings();
+    stgs->verbose = false;
+    Presolver *presolver =
+        new_presolver(Ax, Ai, Ap, 2, 3, 6, lhs, rhs, lbs, ubs, c, stgs);
+    PresolveStatus status = run_presolver(presolver);
+    mu_assert("feasible", (status & INFEASIBLE) == 0);
+
+    PS_FREE(stgs);
+    free_presolver(presolver);
+    return 0;
+}
+
+/* The rows (1, 1e-3) and (1, 1.0003e-3) are not parallel: their second
+   entries differ by 0.03%, although the difference is below 1e-6 in absolute
+   terms. */
+static char *test_22_parallel_rows_small_entry_not_parallel()
+{
+    double Ax[] = {1, 1e-3, 1, 1.0003e-3};
+    int Ai[] = {0, 1, 0, 1};
+    int Ap[] = {0, 2, 4};
+
+    Matrix *A = matrix_new(Ax, Ai, Ap, 2, 2, 4);
+    RowTag row_tags[] = {R_TAG_NONE, R_TAG_NONE};
+
+    iVec *group_start = iVec_new(10);
+    int parallel_rows[2];
+    int sparsity_IDs[2];
+    int coeff_hashes[2];
+    int radix_aux[2];
+
+    find_parallel_rows(A, row_tags, group_start, parallel_rows, sparsity_IDs,
+                       coeff_hashes, R_TAG_INACTIVE, radix_aux, NULL);
+
+    mu_assert("not grouped", group_start->len == 1);
+
+    free_matrix(A);
+    iVec_free(group_start);
+    return 0;
+}
+
+/* The rows (1e6, 2e6) and (1e6, 2e6 + 0.5) are parallel: they agree to 2.5e-7
+   relative, although the difference is 0.5 in absolute terms. */
+static char *test_23_parallel_rows_large_coeffs_parallel()
+{
+    double Ax[] = {1e6, 2e6, 1e6, 2e6 + 0.5};
+    int Ai[] = {0, 1, 0, 1};
+    int Ap[] = {0, 2, 4};
+
+    Matrix *A = matrix_new(Ax, Ai, Ap, 2, 2, 4);
+    RowTag row_tags[] = {R_TAG_NONE, R_TAG_NONE};
+
+    iVec *group_start = iVec_new(10);
+    int parallel_rows[2];
+    int sparsity_IDs[2];
+    int coeff_hashes[2];
+    int radix_aux[2];
+
+    find_parallel_rows(A, row_tags, group_start, parallel_rows, sparsity_IDs,
+                       coeff_hashes, R_TAG_INACTIVE, radix_aux, NULL);
+
+    mu_assert("grouped", group_start->len == 2 && group_start->data[1] == 2);
+
+    free_matrix(A);
+    iVec_free(group_start);
+    return 0;
+}
+
 static const char *all_tests_parallel_rows()
 {
     mu_run_test(test_1_parallel_rows, counter_parallel_rows);
@@ -1397,6 +1536,13 @@ static const char *all_tests_parallel_rows()
     mu_run_test(test_16_parallel_rows, counter_parallel_rows);
     mu_run_test(test_17_parallel_rows, counter_parallel_rows);
     mu_run_test(test_18_parallel_rows, counter_parallel_rows);
+    mu_run_test(test_19_parallel_rows_eq_ineq_rounding, counter_parallel_rows);
+    mu_run_test(test_20_parallel_rows_eq_ineq_rounding_swapped,
+                counter_parallel_rows);
+    mu_run_test(test_21_parallel_rows_eq_eq_large_sides, counter_parallel_rows);
+    mu_run_test(test_22_parallel_rows_small_entry_not_parallel,
+                counter_parallel_rows);
+    mu_run_test(test_23_parallel_rows_large_coeffs_parallel, counter_parallel_rows);
 
     return 0;
 }

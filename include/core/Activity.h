@@ -71,6 +71,12 @@ enum Altered_Activity
     MIN_ALTERED_RECOMPUTE = (1 << 4) | MIN_ALTERED
 };
 
+/* Initialises the activities of rows [row_begin, row_end) like new_activities
+   does. Rows are independent, so disjoint ranges can run in parallel. */
+void activities_init_rows(const struct Matrix *A, const ColTag *col_tags,
+                          const struct Bound *bounds, Activity *activities,
+                          int row_begin, int row_end);
+
 /* Constructor. Returns an activity struct. If the activity is valid and
    can be used for deduction of something useful, then min and max are
    computed. Otherwise, only n_inf_min and n_inf_max are updated. Indices
@@ -91,6 +97,15 @@ void Activities_init(const struct Matrix *A, const ColTag *col_tags,
 // Initializes a single activity. Used for dual propagation.
 void Activity_init(Activity *act, const double *vals, const int *cols, int len,
                    const struct Bound *bounds, const ColTag *col_tags);
+
+/* Recomputes the min and max of a single activity from the bounds, each only
+   if its n_inf count is zero. The counts and the status are left as they are. */
+void recompute_activity(Activity *act, const double *vals, const int *cols, int len,
+                        const struct Bound *bounds);
+
+/* recompute_activity for every active row. */
+void recompute_all_activities(const struct Matrix *A, const RowTag *row_tags,
+                              const struct Bound *bounds, Activity *activities);
 
 /* Recomputes n_inf_min and n_inf_max of a single activity. */
 void recompute_n_infs(Activity *act, const double *vals, const int *cols, int len,
@@ -148,13 +163,6 @@ void update_activities_fixed_col(Activity *activities, const struct Matrix *A,
 Altered_Activity update_activity_coeff_change(Activity *act, double lb, double ub,
                                               double old_coeff, double new_coeff,
                                               ColTag cTag);
-
-/* Updates the activity struct when a bound changes. */
-Altered_Activity update_act_bound_change(Activity *act, double coeff,
-                                         double old_bound, double new_bound,
-                                         bool finite_bound, bool lower,
-                                         const double *vals, const int *cols,
-                                         int len, const struct Bound *bounds);
 
 void remove_finite_lb_from_activities(const struct ConstColView *col, Activity *acts,
                                       double bound);

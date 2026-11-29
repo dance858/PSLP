@@ -36,6 +36,7 @@
 #include "Primal_propagation.h"
 #include "Problem.h"
 #include "RowColViews.h"
+#include "RowDifferencing.h"
 #include "SimpleReductions.h"
 #include "Simple_dual_fix.h"
 #include "State.h"
@@ -49,7 +50,6 @@
 #include "fold_postsolve.h"
 #include "glbopts.h"
 #include "iVec.h"
-#include "pslp_thread.h"
 #include "radix_sort.h"
 #include "thread_pool.h"
 #include <limits.h>
@@ -70,7 +70,7 @@ enum Complexity
     MEDIUM = 1 << 0
 };
 
-PresolveStats *init_stats(size_t n_rows, size_t n_cols, size_t nnz)
+static PresolveStats *init_stats(size_t n_rows, size_t n_cols, size_t nnz)
 {
     PresolveStats *stats = (PresolveStats *) ps_calloc(1, sizeof(PresolveStats));
     stats->n_rows_original = n_rows;
@@ -100,68 +100,133 @@ Settings *default_settings(void)
     stgs->relax_bounds = false;
     stgs->lp_fold = true;
     stgs->fold_orthonormal = true;
+    stgs->row_differencing = true;
     stgs->fold_min_reduction = LP_FOLD_MIN_REDUCTION;
-    stgs->max_time = 60.0;
+    stgs->max_time = INF;
     stgs->verbose = true;
     stgs->n_threads = 0;
     stgs->rotated_to_P = true;
     return stgs;
 }
 
-// Helper struct for parallel initialization work
+/* Copies the variable bounds and tags the infinite ones, on the pool. */
+#define BOUNDS_COLS_PER_CHUNK 65536
+#define INIT_MAX_CHUNKS (8 * THREAD_POOL_MAX_THREADS)
 typedef struct
 {
-    Matrix *A;
-    Work *work;
-    size_t n_cols;
-    size_t n_rows;
     const double *lbs;
     const double *ubs;
-    double *lhs_copy;
-    double *rhs_copy;
     Bound *bounds;
     ColTag *col_tags;
-    RowTag *row_tags;
-    Lock *locks;
-    Activity *activities;
-    int *row_sizes;
-    bool derived_data; /* locks, activities and row sizes; false with the fold */
-} ParallelInitData;
+    int col_bounds[INIT_MAX_CHUNKS + 1];
+} BoundsArgs;
 
-// thread function for initializing data
-static void *init_thread_func(void *arg)
+static void init_bounds_chunk(void *context, int chunk, int thread)
 {
-    ParallelInitData *data = (ParallelInitData *) arg;
-
-    data->row_tags = new_rowtags(data->lhs_copy, data->rhs_copy, data->n_rows);
-
-    for (int i = 0; i < data->n_cols; i++)
+    (void) thread;
+    const BoundsArgs *args = (const BoundsArgs *) context;
+    const double *lbs = args->lbs;
+    const double *ubs = args->ubs;
+    for (int i = args->col_bounds[chunk]; i < args->col_bounds[chunk + 1]; i++)
     {
-        data->bounds[i].lb = data->lbs[i];
-        data->bounds[i].ub = data->ubs[i];
+        args->bounds[i].lb = lbs[i];
+        args->bounds[i].ub = ubs[i];
 
-        if (IS_NEG_INF(data->lbs[i]))
+        if (IS_NEG_INF(lbs[i]))
         {
-            UPDATE_TAG(data->col_tags[i], C_TAG_LB_INF);
+            UPDATE_TAG(args->col_tags[i], C_TAG_LB_INF);
         }
 
-        if (IS_POS_INF(data->ubs[i]))
+        if (IS_POS_INF(ubs[i]))
         {
-
-            UPDATE_TAG(data->col_tags[i], C_TAG_UB_INF);
+            UPDATE_TAG(args->col_tags[i], C_TAG_UB_INF);
         }
     }
+}
 
-    /* With the fold the matrix may still change; the caller builds these
-       afterwards. */
-    if (data->derived_data)
+static void init_bounds(const double *lbs, const double *ubs, size_t n_cols,
+                        Bound *bounds, ColTag *col_tags, ThreadPool *pool)
+{
+    BoundsArgs args = {lbs, ubs, bounds, col_tags, {0}};
+    int n_chunks = thread_pool_chunk_count(thread_pool_n_threads(pool), (int) n_cols,
+                                           BOUNDS_COLS_PER_CHUNK);
+    if (n_chunks > INIT_MAX_CHUNKS) n_chunks = INIT_MAX_CHUNKS;
+    thread_pool_chunk_bounds((int) n_cols, n_chunks, args.col_bounds);
+    thread_pool_run(pool, init_bounds_chunk, &args, n_chunks);
+}
+
+/* Locks and activities, built on the pool: the first chunks build the locks
+   of a range of columns each, from AT, and the other chunks the activities of
+   a range of rows. */
+#define ACTIVITY_ROWS_PER_CHUNK 4096
+#define LOCK_COLS_PER_CHUNK 4096
+typedef struct
+{
+    const Matrix *A;
+    const Matrix *AT;
+    const RowTag *row_tags;
+    const ColTag *col_tags;
+    const Bound *bounds;
+    Activity *activities;
+    Lock *locks;
+    int n_col_chunks;
+    int col_bounds[INIT_MAX_CHUNKS + 1];
+    int row_bounds[INIT_MAX_CHUNKS + 1];
+} LocksActivitiesArgs;
+
+/* Lines per chunk for a pass over the entries of 'n_lines' lines: at most
+   'max_lines', fewer when the lines are long, so that a chunk has about
+   INIT_NNZ_PER_CHUNK entries and a matrix of a few long lines is still
+   split. */
+#define INIT_NNZ_PER_CHUNK 65536
+static int lines_per_chunk(size_t nnz, size_t n_lines, int max_lines)
+{
+    size_t line_len = n_lines > 0 ? nnz / n_lines : 0;
+    size_t lines = INIT_NNZ_PER_CHUNK / (line_len + 1) + 1;
+    return lines < (size_t) max_lines ? (int) lines : max_lines;
+}
+
+static void locks_activities_chunk(void *context, int chunk, int thread)
+{
+    (void) thread;
+    LocksActivitiesArgs *args = (LocksActivitiesArgs *) context;
+    if (chunk < args->n_col_chunks)
     {
-        data->locks = new_locks(data->A, data->row_tags);
-        data->activities = new_activities(data->A, data->col_tags, data->bounds);
-        count_rows(data->A, data->row_sizes);
+        locks_init_cols(args->AT, args->row_tags, args->locks,
+                        args->col_bounds[chunk], args->col_bounds[chunk + 1]);
+        return;
     }
+    chunk -= args->n_col_chunks;
+    activities_init_rows(args->A, args->col_tags, args->bounds, args->activities,
+                         args->row_bounds[chunk], args->row_bounds[chunk + 1]);
+}
 
-    return NULL;
+/* Builds the locks and activities of A. False if out of memory. */
+static bool build_locks_and_activities(const Matrix *A, const Matrix *AT,
+                                       const RowTag *row_tags,
+                                       const ColTag *col_tags, const Bound *bounds,
+                                       ThreadPool *pool, Lock **locks,
+                                       Activity **activities)
+{
+    *activities = (Activity *) ps_malloc(A->m, sizeof(Activity));
+    *locks = (Lock *) ps_malloc(A->n, sizeof(Lock));
+    if (!*activities || !*locks) return false;
+    LocksActivitiesArgs args = {A,           AT,     row_tags, col_tags, bounds,
+                                *activities, *locks, 0,        {0},      {0}};
+    int n_threads = thread_pool_n_threads(pool);
+    int n_row_chunks = thread_pool_chunk_count(
+        n_threads, (int) A->m,
+        lines_per_chunk(A->nnz, A->m, ACTIVITY_ROWS_PER_CHUNK));
+    int n_col_chunks = thread_pool_chunk_count(
+        n_threads, (int) A->n, lines_per_chunk(A->nnz, A->n, LOCK_COLS_PER_CHUNK));
+    if (n_row_chunks > INIT_MAX_CHUNKS) n_row_chunks = INIT_MAX_CHUNKS;
+    if (n_col_chunks > INIT_MAX_CHUNKS) n_col_chunks = INIT_MAX_CHUNKS;
+    args.n_col_chunks = n_col_chunks;
+    thread_pool_chunk_bounds((int) A->n, n_col_chunks, args.col_bounds);
+    thread_pool_chunk_bounds((int) A->m, n_row_chunks, args.row_bounds);
+    thread_pool_run(pool, locks_activities_chunk, &args,
+                    n_col_chunks + n_row_chunks);
+    return true;
 }
 
 void set_settings_true(Settings *stgs)
@@ -175,6 +240,7 @@ void set_settings_true(Settings *stgs)
     stgs->finite_bound_tightening = true;
     stgs->relax_bounds = true;
     stgs->lp_fold = false;
+    stgs->row_differencing = true;
     stgs->verbose = true;
     stgs->rotated_to_P = true;
 }
@@ -190,6 +256,7 @@ void set_settings_false(Settings *stgs)
     stgs->finite_bound_tightening = false;
     stgs->relax_bounds = false;
     stgs->lp_fold = false;
+    stgs->row_differencing = false;
     stgs->verbose = false;
     stgs->rotated_to_P = false;
 }
@@ -211,7 +278,7 @@ typedef struct clean_up_scope
     Work *work;
 } clean_up_scope;
 
-void presolver_clean_up(clean_up_scope scope)
+static void presolver_clean_up(clean_up_scope scope)
 {
     free_matrix(scope.A);
     free_matrix(scope.AT);
@@ -305,6 +372,8 @@ Presolver *new_presolver_from_problem(const ProblemData *problem,
     Timer fold_timer;
     double fold_time = 0.0;
     size_t nnz_stripped;
+    Timer row_differencing_timer;
+    size_t nnz_row_differencing = 0;
 
     //  ---------------------------------------------------------------------------
     //   Copy data and allocate memory. For an exact specification of the
@@ -328,8 +397,9 @@ Presolver *new_presolver_from_problem(const ProblemData *problem,
         goto cleanup;
     }
 
-    /* The pool of the fold and of the parallel sort. Without the fold, a
-       problem below the sort's threshold never uses workers, so it gets none. */
+    /* The pool of the initialisation passes, the fold and the parallel sort.
+       Without the fold, a problem below the sort's threshold gets no workers
+       and its passes run on the calling thread. */
     bool needs_workers = stgs->lp_fold || n_rows >= PARALLEL_SORT_THRESHOLD ||
                          n_cols >= PARALLEL_SORT_THRESHOLD;
     work->pool = thread_pool_new(
@@ -370,39 +440,33 @@ Presolver *new_presolver_from_problem(const ProblemData *problem,
     bool lp_fold = stgs->lp_fold && P == NULL && n_cones == 0;
 
     // ---------------------------------------------------------------------------
-    //  Build bounds, row tags, A and AT. We first build A, then in parallel
-    //  we build AT (main thread) and some other things (second thread).
+    //  Build A, the row tags, the bounds with the column tags, and AT
     // ---------------------------------------------------------------------------
-    A = matrix_new(Ax, Ai, Ap, n_rows, n_cols, nnz);
-    if (!A) goto cleanup;
-
-    ps_thread_t thread_id;
-    ParallelInitData parallel_data = {A,    work,     n_cols,   n_rows,    lbs,
-                                      ubs,  lhs_copy, rhs_copy, bounds,    col_tags,
-                                      NULL, NULL,     NULL,     row_sizes, !lp_fold};
-
-    ps_thread_create(&thread_id, NULL, init_thread_func, &parallel_data);
-
-    // Main thread: Transpose A
-    AT = transpose(A, work->iwork_n_cols,
-                   stgs->dton_eq ? dton_extra_memory(A->nnz) : 0);
-    if (!AT)
+    clock_gettime(CLOCK_MONOTONIC, &row_differencing_timer.start);
+    if (stgs->row_differencing)
     {
-        ps_thread_join(&thread_id, NULL);
-        goto cleanup;
+        A = row_differencing_matrix_new(Ax, Ai, Ap, n_rows, first_cone_row, n_cols,
+                                        nnz, lhs_copy, rhs_copy,
+                                        &work->row_differencing);
     }
+    clock_gettime(CLOCK_MONOTONIC, &row_differencing_timer.end);
+    if (!A) A = matrix_new_parallel(Ax, Ai, Ap, n_rows, n_cols, nnz, work->pool);
+    if (!A) goto cleanup;
+    nnz_row_differencing =
+        work->row_differencing ? work->row_differencing->nnz_removed : 0;
 
-    // sync threads
-    ps_thread_join(&thread_id, NULL);
-
-    row_tags = parallel_data.row_tags;
+    row_tags = new_rowtags(lhs_copy, rhs_copy, n_rows);
     if (!row_tags) goto cleanup;
     for (size_t i = first_cone_row; i < n_rows; ++i)
     {
         RESET_TAG(row_tags[i], R_TAG_CONE);
     }
-    locks = parallel_data.locks;
-    activities = parallel_data.activities;
+    init_bounds(lbs, ubs, n_cols, bounds, col_tags, work->pool);
+
+    AT = transpose_parallel(A, work->iwork_n_cols,
+                            stgs->dton_eq ? dton_extra_memory(A->nnz) : 0,
+                            work->pool);
+    if (!AT) goto cleanup;
 
     nnz_stripped = A->nnz; /* after the explicit zeros were dropped */
 
@@ -421,8 +485,9 @@ Presolver *new_presolver_from_problem(const ProblemData *problem,
                          c_copy, &fold_options, work->pool, &work->fold_maps, NULL))
         {
             free_matrix(AT);
-            AT = transpose(A, work->iwork_n_cols,
-                           stgs->dton_eq ? dton_extra_memory(A->nnz) : 0);
+            AT = transpose_parallel(A, work->iwork_n_cols,
+                                    stgs->dton_eq ? dton_extra_memory(A->nnz) : 0,
+                                    work->pool);
             if (!AT) goto cleanup;
             /* postsolve replays the records into the folded dimensions */
             work->folded_sol = new_solution(A->m, A->n);
@@ -430,13 +495,17 @@ Presolver *new_presolver_from_problem(const ProblemData *problem,
         }
         clock_gettime(CLOCK_MONOTONIC, &fold_timer.end);
         fold_time = GET_ELAPSED_SECONDS(fold_timer);
-
-        /* The init thread left these to us. */
-        locks = new_locks(A, row_tags);
-        activities = new_activities(A, col_tags, bounds);
-        count_rows(A, row_sizes);
     }
-    if (!locks || !activities) goto cleanup;
+
+    // ---------------------------------------------------------------------------
+    //  Locks, activities and row / column sizes of the (possibly folded) problem
+    // ---------------------------------------------------------------------------
+    if (!build_locks_and_activities(A, AT, row_tags, col_tags, bounds, work->pool,
+                                    &locks, &activities))
+    {
+        goto cleanup;
+    }
+    count_rows(A, row_sizes);
     count_rows(AT, col_sizes);
 
     // ---------------------------------------------------------------------------
@@ -468,7 +537,13 @@ Presolver *new_presolver_from_problem(const ProblemData *problem,
     presolver->stgs = stgs;
     presolver->prob = new_problem(constraints, obj);
     presolver->stats = init_stats(n_rows, n_cols, nnz);
-    presolver->stats->nnz_removed_trivial = nnz - nnz_stripped; /* explicit 0's */
+    presolver->stats->nnz_removed_trivial =
+        nnz - nnz_row_differencing - nnz_stripped;
+    presolver->stats->nnz_removed_row_differencing = nnz_row_differencing;
+    presolver->stats->n_rows_differenced =
+        work->row_differencing ? work->row_differencing->rows->len : 0;
+    presolver->stats->time_row_differencing =
+        GET_ELAPSED_SECONDS(row_differencing_timer);
     presolver->stats->nnz_removed_lp_fold = nnz_stripped - A->nnz;
     presolver->stats->n_rows_folded = A->m;
     presolver->stats->n_cols_folded = A->n;
@@ -476,7 +551,8 @@ Presolver *new_presolver_from_problem(const ProblemData *problem,
     presolver->stats->n_cones_original = n_cones;
     presolver->stats->n_cone_rows_original = n_rows - first_cone_row;
     presolver->reduced_prob = (ProblemData *) ps_calloc(1, sizeof(ProblemData));
-    DEBUG(run_debugger_problem(presolver->prob, false));
+    DEBUG(run_debugger(presolver->prob->constraints, false));
+    DEBUG(verify_P(presolver->prob, false));
 
     clock_gettime(CLOCK_MONOTONIC, &timer.end);
     presolver->stats->time_lp_fold = fold_time;
@@ -520,7 +596,7 @@ cleanup:
 static inline bool update_termination(size_t nnz_after_cycle,
                                       size_t nnz_before_cycle, Complexity complexity,
                                       PresolveStatus status, double max_time,
-                                      Timer outer_timer)
+                                      Timer outer_timer, bool verbose)
 {
     if (HAS_STATUS(status, UNBNDORINFEAS))
     {
@@ -537,7 +613,10 @@ static inline bool update_termination(size_t nnz_after_cycle,
 
     if (GET_ELAPSED_SECONDS(outer_timer) >= max_time)
     {
-        printf("Maximum time limit of %.2f seconds reached.\n", max_time);
+        if (verbose)
+        {
+            printf("Maximum time limit of %.2f seconds reached.\n", max_time);
+        }
         return true;
     }
 
@@ -584,10 +663,7 @@ static inline PresolveStatus run_trivial_explorers(Problem *prob,
 {
     PresolveStatus status = UNCHANGED;
 
-    // TODO: should we just run this once in the beginning of presolve?
-    // Very important question.
-    status = remove_variables_with_close_bounds(prob);
-    RETURN_IF_INFEASIBLE(status);
+    fix_cols_with_equal_bounds(prob);
 
     if (stgs->dual_fix)
     {
@@ -750,7 +826,7 @@ run_medium_explorers(Problem *prob, const Settings *stgs, PresolveStats *stats)
     return status;
 }
 
-void populate_presolved_problem(Presolver *presolver)
+static void populate_presolved_problem(Presolver *presolver)
 {
     ProblemData *reduced_prob = presolver->reduced_prob;
     Constraints *constraints = presolver->prob->constraints;
@@ -898,7 +974,11 @@ PresolveStatus run_presolver(Presolver *presolver)
         print_start_message(stats);
     }
 
-    DEBUG(run_debugger_problem(prob, false));
+    // initial check for variables with closed bounds
+    nnz_before_reduction = A->nnz;
+    status = remove_variables_with_close_bounds(prob);
+    stats->nnz_removed_trivial += nnz_before_reduction - A->nnz;
+    terminate = (status != UNCHANGED);
 
     // ------------------------------------------------------------------------
     // Main loop for the presolver. The logic is organized into phases and
@@ -943,7 +1023,7 @@ PresolveStatus run_presolver(Presolver *presolver)
 
         terminate =
             update_termination(nnz_after_cycle, nnz_before_cycle, curr_complexity,
-                               status, stgs->max_time, outer_timer);
+                               status, stgs->max_time, outer_timer, stgs->verbose);
 
         if (curr_complexity == MEDIUM)
         {
@@ -1046,8 +1126,8 @@ void free_presolver_reduced_problem(Presolver *presolver)
     free_reduced_problem_arrays(reduced_prob);
 }
 
-/* Allocates presolver->sol on the first postsolve call. Returns false (and
-   prints an error) if the allocation fails. */
+/* Allocates presolver->sol on the first postsolve call. Returns false if the
+   allocation fails. */
 static bool ensure_solution(Presolver *presolver)
 {
     if (presolver->sol)
@@ -1059,21 +1139,21 @@ static bool ensure_solution(Presolver *presolver)
                                   presolver->stats->n_cols_original);
     if (!presolver->sol)
     {
-        fprintf(stderr, "PSLP error: out of memory when allocating the "
-                        "postsolved solution. Outputs are left untouched. \n");
+        PSLP_FAIL_MSG(presolver->stgs, "out of memory when allocating the "
+                                       "postsolved solution");
         return false;
     }
     return true;
 }
 
-void postsolve(Presolver *presolver, const double *x, const double *y,
+bool postsolve(Presolver *presolver, const double *x, const double *y,
                const double *z)
 {
     Timer timer;
     PresolveStats *stats = presolver->stats;
     if (!ensure_solution(presolver))
     {
-        return;
+        return false;
     }
     Solution *sol = presolver->sol;
     State *data = presolver->prob->constraints->state;
@@ -1091,6 +1171,10 @@ void postsolve(Presolver *presolver, const double *x, const double *y,
         fold_postsolve(fold_maps, (int) sol->dim_y, (int) sol->dim_x, target->x,
                        target->y, target->z, sol->x, sol->y, sol->z);
     }
+    if (data->work->row_differencing)
+    {
+        row_differencing_postsolve_duals(data->work->row_differencing, sol->y);
+    }
     clock_gettime(CLOCK_MONOTONIC, &timer.end);
     stats->time_postsolve = GET_ELAPSED_SECONDS(timer);
 
@@ -1098,6 +1182,7 @@ void postsolve(Presolver *presolver, const double *x, const double *y,
     {
         printf("PSLP postsolve time: %.4f seconds\n", stats->time_postsolve);
     }
+    return true;
 }
 
 static void compute_primal_infeas_ray_z(double *z, const double *Ax, const int *Ai,
@@ -1118,7 +1203,7 @@ static void compute_primal_infeas_ray_z(double *z, const double *Ax, const int *
     }
 }
 
-void postsolve_primal_infeas_ray(Presolver *presolver, const double *y,
+bool postsolve_primal_infeas_ray(Presolver *presolver, const double *y,
                                  double *y_orig)
 {
     Timer timer;
@@ -1131,32 +1216,37 @@ void postsolve_primal_infeas_ray(Presolver *presolver, const double *y,
     assert(reduced_prob != NULL);
     if (data->work->fold_maps)
     {
-        fprintf(stderr, "PSLP error: postsolve_primal_infeas_ray is not supported "
-                        "with lp_fold yet! y_orig is left untouched. \n");
-        return;
+        PSLP_FAIL_MSG(presolver->stgs, "postsolve_primal_infeas_ray is not "
+                                       "supported with lp_fold yet");
+        return false;
     }
     if (stats->n_cones_original > 0)
     {
-        fprintf(stderr, "PSLP error: postsolve_primal_infeas_ray is not supported "
-                        "for problems with cone blocks yet! y_orig is left "
-                        "untouched. \n");
-        return;
+        PSLP_FAIL_MSG(presolver->stgs,
+                      "postsolve_primal_infeas_ray is not "
+                      "supported for problems with cone blocks yet");
+        return false;
     }
     if (!reduced_prob || !reduced_prob->Ax)
     {
         // The reduced constraint matrix was released by
         // 'free_presolver_reduced_problem', so the ray cannot be recovered.
-        fprintf(stderr, "PSLP warning: postsolve_primal_infeas_ray called after "
-                        "free_presolver_reduced_problem! Don't do this! \n");
-        return;
+        PSLP_FAIL_MSG(presolver->stgs, "postsolve_primal_infeas_ray called after "
+                                       "free_presolver_reduced_problem");
+        return false;
     }
     if (!ensure_solution(presolver))
     {
-        return;
+        return false;
     }
     Solution *sol = presolver->sol;
     z = (double *) ps_malloc(len_z, sizeof(double));
-    assert(z != NULL);
+    if (!z)
+    {
+        PSLP_FAIL_MSG(presolver->stgs,
+                      "out of memory in postsolve_primal_infeas_ray");
+        return false;
+    }
 
     clock_gettime(CLOCK_MONOTONIC, &timer.start);
     compute_primal_infeas_ray_z(z, reduced_prob->Ax, reduced_prob->Ai,
@@ -1165,6 +1255,10 @@ void postsolve_primal_infeas_ray(Presolver *presolver, const double *y,
     postsolver_update(postsolve_info, stats->n_cols_reduced, stats->n_rows_reduced,
                       data->work->mappings->cols, data->work->mappings->rows);
     postsolver_run_primal_infeas_ray(postsolve_info, sol, y, z);
+    if (data->work->row_differencing)
+    {
+        row_differencing_postsolve_duals(data->work->row_differencing, sol->y);
+    }
     for (int i = 0; i < sol->dim_y; ++i)
     {
         y_orig[i] = sol->y[i];
@@ -1177,9 +1271,10 @@ void postsolve_primal_infeas_ray(Presolver *presolver, const double *y,
     {
         printf("PSLP postsolve time: %.4f seconds\n", stats->time_postsolve);
     }
+    return true;
 }
 
-void postsolve_dual_infeas_ray(Presolver *presolver, const double *x, double *x_orig)
+bool postsolve_dual_infeas_ray(Presolver *presolver, const double *x, double *x_orig)
 {
     Timer timer;
     PresolveStats *stats = presolver->stats;
@@ -1188,20 +1283,20 @@ void postsolve_dual_infeas_ray(Presolver *presolver, const double *x, double *x_
     assert(presolver->reduced_prob != NULL);
     if (data->work->fold_maps)
     {
-        fprintf(stderr, "PSLP error: postsolve_dual_infeas_ray is not supported "
-                        "with lp_fold yet! x_orig is left untouched. \n");
-        return;
+        PSLP_FAIL_MSG(presolver->stgs, "postsolve_dual_infeas_ray is not "
+                                       "supported with lp_fold yet");
+        return false;
     }
     if (stats->n_cones_original > 0)
     {
-        fprintf(stderr, "PSLP error: postsolve_dual_infeas_ray is not supported "
-                        "for problems with cone blocks yet! x_orig is left "
-                        "untouched. \n");
-        return;
+        PSLP_FAIL_MSG(presolver->stgs,
+                      "postsolve_dual_infeas_ray is not "
+                      "supported for problems with cone blocks yet");
+        return false;
     }
     if (!ensure_solution(presolver))
     {
-        return;
+        return false;
     }
     Solution *sol = presolver->sol;
 
@@ -1220,6 +1315,7 @@ void postsolve_dual_infeas_ray(Presolver *presolver, const double *x, double *x_
     {
         printf("PSLP postsolve time: %.4f seconds\n", stats->time_postsolve);
     }
+    return true;
 }
 
 void free_presolver(Presolver *presolver)

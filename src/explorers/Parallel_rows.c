@@ -81,15 +81,12 @@ static inline uint32_t hash_double_array_with_scale(const double *arr, int size)
     return hash;
 }
 
-#ifndef TESTING
-static inline
-#endif
-    void compute_supp_and_coeff_hash(const Matrix *A, const RowTag *rowtags,
+/* The hashes of the rows [start, end). */
+static void supp_and_coeff_hash_rows(const Matrix *A, const RowTag *rowtags,
                                      int *sparsity_IDs, int *coeff_hashes,
-                                     RowTag INACTIVE_TAG)
+                                     RowTag INACTIVE_TAG, int start, int end)
 {
-
-    for (int i = 0; i < A->m; i++)
+    for (int i = start; i < end; i++)
     {
         if (HAS_TAG(rowtags[i], INACTIVE_TAG))
         {
@@ -108,6 +105,60 @@ static inline
         coeff_hashes[i] =
             (int) hash_double_array_with_scale(A->x + A->p[i].start, len);
     }
+}
+
+#ifndef TESTING
+static inline
+#endif
+    void compute_supp_and_coeff_hash(const Matrix *A, const RowTag *rowtags,
+                                     int *sparsity_IDs, int *coeff_hashes,
+                                     RowTag INACTIVE_TAG)
+{
+    supp_and_coeff_hash_rows(A, rowtags, sparsity_IDs, coeff_hashes, INACTIVE_TAG, 0,
+                             (int) A->m);
+}
+
+/* The hashes of the rows on the pool. A chunk is a range of rows. */
+#define HASH_ROWS_PER_CHUNK 256
+#define HASH_PARALLEL_MIN_NNZ (1 << 17)
+#define HASH_MAX_CHUNKS (8 * THREAD_POOL_MAX_THREADS)
+typedef struct
+{
+    const Matrix *A;
+    const RowTag *rowtags;
+    int *sparsity_IDs;
+    int *coeff_hashes;
+    RowTag INACTIVE_TAG;
+    int bounds[HASH_MAX_CHUNKS + 1];
+} HashArgs;
+
+static void hash_chunk(void *context, int chunk, int thread)
+{
+    (void) thread;
+    const HashArgs *args = (const HashArgs *) context;
+    supp_and_coeff_hash_rows(args->A, args->rowtags, args->sparsity_IDs,
+                             args->coeff_hashes, args->INACTIVE_TAG,
+                             args->bounds[chunk], args->bounds[chunk + 1]);
+}
+
+static void
+compute_supp_and_coeff_hash_parallel(const Matrix *A, const RowTag *rowtags,
+                                     int *sparsity_IDs, int *coeff_hashes,
+                                     RowTag INACTIVE_TAG, ThreadPool *pool)
+{
+    int n_threads = pool ? thread_pool_n_threads(pool) : 1;
+    if (n_threads < 2 || A->nnz < HASH_PARALLEL_MIN_NNZ)
+    {
+        compute_supp_and_coeff_hash(A, rowtags, sparsity_IDs, coeff_hashes,
+                                    INACTIVE_TAG);
+        return;
+    }
+    HashArgs args = {A, rowtags, sparsity_IDs, coeff_hashes, INACTIVE_TAG, {0}};
+    int n_chunks =
+        thread_pool_chunk_count(n_threads, (int) A->m, HASH_ROWS_PER_CHUNK);
+    if (n_chunks > HASH_MAX_CHUNKS) n_chunks = HASH_MAX_CHUNKS;
+    thread_pool_chunk_bounds((int) A->m, n_chunks, args.bounds);
+    thread_pool_run(pool, hash_chunk, &args, n_chunks);
 }
 
 static void sort_rows(int *rows, size_t n, const int *sparsity_IDs,
@@ -133,12 +184,19 @@ static inline int get_bin_size(int start, size_t n_rows, const int *rows,
     return i - start;
 }
 
+/* True when two coefficients agree up to PARALLEL_TOL_REL relative to the
+   larger one. */
+static inline bool is_parallel_coeff(double a, double b)
+{
+    return ABS(a - b) <= PARALLEL_TOL_REL * MAX(ABS(a), ABS(b));
+}
+
 #ifndef NDEBUG
 // make sure that the rows in the same bin have the same coefficient
 // hash value and the same sparsity ID
-void ASSERT_BIN_CORRECT(const int *coeff_hashes, const int *sparsity_IDs,
-                        const int *rows, int bin_start, int bin_size,
-                        const RowTag *row_tags, RowTag INACTIVE_TAG)
+static void ASSERT_BIN_CORRECT(const int *coeff_hashes, const int *sparsity_IDs,
+                               const int *rows, int bin_start, int bin_size,
+                               const RowTag *row_tags, RowTag INACTIVE_TAG)
 {
     const int *bin_temp = rows + bin_start;
     int coeff_hash_start = coeff_hashes[bin_temp[0]];
@@ -152,8 +210,8 @@ void ASSERT_BIN_CORRECT(const int *coeff_hashes, const int *sparsity_IDs,
     }
 }
 
-void VERIFY_PARALLEL_ROWS(const Matrix *A, const RowTag *rows_tags,
-                          const int *parallel_rows, const iVec *group_starts)
+static void VERIFY_PARALLEL_ROWS(const Matrix *A, const RowTag *rows_tags,
+                                 const int *parallel_rows, const iVec *group_starts)
 {
     int j, k, start, end, n_rows_this_group, len1;
     size_t i;
@@ -184,18 +242,16 @@ void VERIFY_PARALLEL_ROWS(const Matrix *A, const RowTag *rows_tags,
             ARRAYS_EQUAL_INT(cols1, A->i + A->p[parallel_rows[j]].start, len1);
         }
 
-        // check that all rows have same normalized coefficients
-        double *vals1 = A->x + A->p[parallel_rows[start]].start;
-        for (j = start + 1; j < end; ++j)
+        // check that all rows have the same coefficients up to a multiple.
+        // Every row was accepted against the reference row, stored last.
+        double *vals1 = A->x + A->p[parallel_rows[end - 1]].start;
+        for (j = start; j < end - 1; ++j)
         {
             double *vals2 = A->x + A->p[parallel_rows[j]].start;
             double ratio = vals1[0] / vals2[0];
             for (k = 1; k < len1; ++k)
             {
-                // relative tolerance: rows with large coefficients are
-                // detected through hashes of normalized values
-                assert(ABS(vals1[k] - ratio * vals2[k]) <=
-                       FEAS_TOL * MAX(1.0, ABS(vals1[k])));
+                assert(is_parallel_coeff(vals1[k], ratio * vals2[k]));
             }
         }
     }
@@ -244,11 +300,8 @@ static inline int find_parallel_rows_in_bin(const Matrix *A, const int *bin,
         double ratio = vals1[0] / vals2[0];
         for (j = 0; j < len2; ++j)
         {
-            // if we run into numerical issues we might want to do
-            // diff = vals1[j] / vals2[j] - ratio
-            double diff = vals1[j] - ratio * vals2[j];
-
-            if (!IS_ZERO_FEAS_TOL(diff) || cols1[j] != cols2[j])
+            if (cols1[j] != cols2[j] ||
+                !is_parallel_coeff(vals1[j], ratio * vals2[j]))
             {
                 break;
             }
@@ -339,7 +392,8 @@ void find_parallel_rows(const Matrix *A, const RowTag *r_Tags, iVec *group_start
     // ------------------------------------------------------------------------
     //             compute sparsity_IDs and coeff_hashes
     // ------------------------------------------------------------------------
-    compute_supp_and_coeff_hash(A, r_Tags, sparsity_IDs, coeff_hashes, INACTIVE_TAG);
+    compute_supp_and_coeff_hash_parallel(A, r_Tags, sparsity_IDs, coeff_hashes,
+                                         INACTIVE_TAG, pool);
 
     // ------------------------------------------------------------------------
     // Make rows in the same bin appear next to each other. The sort makes sure
@@ -441,8 +495,10 @@ static inline PresolveStatus process_single_bin(const Constraints *constraints,
             double eq_scaled =
                 rhs[other_row_idx] *
                 (remaining_row_coeff / A->x[A->p[other_row_idx].start]);
-            if ((!is_rhs_inf_remaining_row && eq_scaled > remaining_row_new_rhs) ||
-                (!is_lhs_inf_remaining_row && eq_scaled < remaining_row_new_lhs))
+            if ((!is_rhs_inf_remaining_row &&
+                 IS_INFEAS_GT(eq_scaled, remaining_row_new_rhs)) ||
+                (!is_lhs_inf_remaining_row &&
+                 IS_INFEAS_LT(eq_scaled, remaining_row_new_lhs)))
             {
                 return INFEASIBLE;
             }
@@ -473,7 +529,8 @@ static inline PresolveStatus process_single_bin(const Constraints *constraints,
         // -----------------------------------------------------------------------
         if (is_remaining_row_eq && is_other_row_eq)
         {
-            if (!IS_EQUAL_FEAS_TOL(remaining_row_new_rhs, other_row_rhs_scaled))
+            if (IS_INFEAS_GT(remaining_row_new_rhs, other_row_rhs_scaled) ||
+                IS_INFEAS_LT(remaining_row_new_rhs, other_row_rhs_scaled))
             {
                 return INFEASIBLE;
             }
@@ -483,14 +540,16 @@ static inline PresolveStatus process_single_bin(const Constraints *constraints,
         // -----------------------------------------------------------------------
         else if (is_remaining_row_eq)
         {
-            bool infeas_rhs =
-                !is_rhs_inf_other_row &&
-                ((ratio > 0 && remaining_row_new_rhs > other_row_rhs_scaled) ||
-                 (ratio < 0 && remaining_row_new_rhs < other_row_rhs_scaled));
-            bool infeas_lhs =
-                !is_lhs_inf_other_row &&
-                ((ratio > 0 && remaining_row_new_rhs < other_row_lhs_scaled) ||
-                 (ratio < 0 && remaining_row_new_rhs > other_row_lhs_scaled));
+            bool infeas_rhs = !is_rhs_inf_other_row &&
+                              ((ratio > 0 && IS_INFEAS_GT(remaining_row_new_rhs,
+                                                          other_row_rhs_scaled)) ||
+                               (ratio < 0 && IS_INFEAS_LT(remaining_row_new_rhs,
+                                                          other_row_rhs_scaled)));
+            bool infeas_lhs = !is_lhs_inf_other_row &&
+                              ((ratio > 0 && IS_INFEAS_LT(remaining_row_new_rhs,
+                                                          other_row_lhs_scaled)) ||
+                               (ratio < 0 && IS_INFEAS_GT(remaining_row_new_rhs,
+                                                          other_row_lhs_scaled)));
 
             if (infeas_rhs || infeas_lhs)
             {

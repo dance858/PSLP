@@ -24,16 +24,15 @@
 #include "RowColViews.h"
 #include "glbopts.h"
 
-Activity *new_activities(const Matrix *A, const ColTag *col_tags,
-                         const Bound *bounds)
+void activities_init_rows(const Matrix *A, const ColTag *col_tags,
+                          const Bound *bounds, Activity *activities, int row_begin,
+                          int row_end)
 {
-    Activity *activities = (Activity *) ps_malloc(A->m, sizeof(Activity));
-    RETURN_PTR_IF_NULL(activities, NULL);
     int i, j, start, end;
     int *cols = A->i;
     double *vals = A->x;
 
-    for (i = 0; i < A->m; ++i)
+    for (i = row_begin; i < row_end; ++i)
     {
         Activity *act = activities + i;
         act->n_inf_min = 0;
@@ -126,7 +125,14 @@ Activity *new_activities(const Matrix *A, const ColTag *col_tags,
         }
 #endif
     }
+}
 
+Activity *new_activities(const Matrix *A, const ColTag *col_tags,
+                         const Bound *bounds)
+{
+    Activity *activities = (Activity *) ps_malloc(A->m, sizeof(Activity));
+    RETURN_PTR_IF_NULL(activities, NULL);
+    activities_init_rows(A, col_tags, bounds, activities, 0, (int) A->m);
     return activities;
 }
 
@@ -388,11 +394,27 @@ double compute_max_act_one_tag(const double *vals, const int *cols, int len,
     return max_act;
 }
 
-Altered_Activity update_act_bound_change(Activity *act, double coeff,
-                                         double old_bound, double new_bound,
-                                         bool finite_bound, bool lower,
-                                         const double *vals, const int *cols,
-                                         int len, const Bound *bounds)
+/* Adds delta to an activity. If the update is much larger than the new
+   activity, the activity is recomputed from scratch to avoid rounding errors. */
+static inline void add_to_activity(double *act, double delta, bool is_min,
+                                   const double *vals, const int *cols, int len,
+                                   const Bound *bounds)
+{
+    *act += delta;
+
+    if (ABS(delta) > ACT_RECOMPUTE_RATIO * ABS(*act))
+    {
+        *act = is_min ? compute_min_act_no_tags(vals, cols, len, bounds)
+                      : compute_max_act_no_tags(vals, cols, len, bounds);
+    }
+}
+
+/* Updates the activity struct when a bound changes. */
+static Altered_Activity update_act_bound_change(Activity *act, double coeff,
+                                                double old_bound, double new_bound,
+                                                bool finite_bound, bool lower,
+                                                const double *vals, const int *cols,
+                                                int len, const Bound *bounds)
 {
     // ---------------------------------------------------------------------
     //              If a lower bound has been updated
@@ -404,7 +426,8 @@ Altered_Activity update_act_bound_change(Activity *act, double coeff,
             if (act->n_inf_max == 0)
             {
                 assert(finite_bound);
-                act->max += (new_bound - old_bound) * coeff;
+                add_to_activity(&act->max, (new_bound - old_bound) * coeff, false,
+                                vals, cols, len, bounds);
             }
             else if (!finite_bound)
             {
@@ -423,7 +446,8 @@ Altered_Activity update_act_bound_change(Activity *act, double coeff,
             if (act->n_inf_min == 0)
             {
                 assert(finite_bound);
-                act->min += (new_bound - old_bound) * coeff;
+                add_to_activity(&act->min, (new_bound - old_bound) * coeff, true,
+                                vals, cols, len, bounds);
             }
             else if (!finite_bound)
             {
@@ -447,7 +471,8 @@ Altered_Activity update_act_bound_change(Activity *act, double coeff,
             if (act->n_inf_min == 0)
             {
                 assert(finite_bound);
-                act->min += (new_bound - old_bound) * coeff;
+                add_to_activity(&act->min, (new_bound - old_bound) * coeff, true,
+                                vals, cols, len, bounds);
             }
             else if (!finite_bound)
             {
@@ -465,7 +490,8 @@ Altered_Activity update_act_bound_change(Activity *act, double coeff,
             if (act->n_inf_max == 0)
             {
                 assert(finite_bound);
-                act->max += (new_bound - old_bound) * coeff;
+                add_to_activity(&act->max, (new_bound - old_bound) * coeff, false,
+                                vals, cols, len, bounds);
             }
             else if (!finite_bound)
             {
@@ -794,6 +820,33 @@ void remove_finite_ub_from_activities(const ConstColView *col, Activity *acts,
     }
 
     return;
+}
+
+void recompute_activity(Activity *act, const double *vals, const int *cols, int len,
+                        const Bound *bounds)
+{
+    if (act->n_inf_min == 0)
+    {
+        act->min = compute_min_act_no_tags(vals, cols, len, bounds);
+    }
+    if (act->n_inf_max == 0)
+    {
+        act->max = compute_max_act_no_tags(vals, cols, len, bounds);
+    }
+}
+
+void recompute_all_activities(const Matrix *A, const RowTag *row_tags,
+                              const Bound *bounds, Activity *activities)
+{
+    for (size_t i = 0; i < A->m; ++i)
+    {
+        if (!HAS_TAG(row_tags[i], R_TAG_INACTIVE))
+        {
+            recompute_activity(activities + i, A->x + A->p[i].start,
+                               A->i + A->p[i].start, A->p[i].end - A->p[i].start,
+                               bounds);
+        }
+    }
 }
 
 void recompute_n_infs(Activity *act, const double *vals, const int *cols, int len,

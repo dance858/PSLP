@@ -89,12 +89,12 @@ void delete_fixed_cols_from_problem(Problem *prob)
 
             if (!HAS_TAG(row_tags[row], R_TAG_LHS_INF))
             {
-                lhs[row] -= contribution;
+                lhs[row] = sub_cancelling(lhs[row], contribution);
             }
 
             if (!HAS_TAG(row_tags[row], R_TAG_RHS_INF))
             {
-                rhs[row] -= contribution;
+                rhs[row] = sub_cancelling(rhs[row], contribution);
             }
 
             // not necessary to update n_inf_min and n_in_max since a fixed
@@ -297,6 +297,22 @@ PresolveStatus remove_ston_rows(Problem *prob)
     return REDUCED;
 }
 
+/* Scale of a row for a comparison of an activity with a side: the largest
+   magnitude among the side and the finite activities. */
+static inline double act_scale(const Activity *act, double side)
+{
+    double scale = ABS(side);
+    if (act->n_inf_min == 0)
+    {
+        scale = MAX(scale, ABS(act->min));
+    }
+    if (act->n_inf_max == 0)
+    {
+        scale = MAX(scale, ABS(act->max));
+    }
+    return scale;
+}
+
 // If the returned row tag is R_TAG_INFEAS, then the constraint is feasible.
 // If HAS_TAG(return_tag, R_TAG_RHS_INF), then the rhs is finite and redundant.
 // If HAS_TAG(return_tag, R_TAG_LHS_INF), then the lhs is finite and redundant.
@@ -316,7 +332,8 @@ static inline RowTag check_activity(const Activity *act, double lhs, double rhs,
         {
             return R_TAG_INFEAS;
         }
-        else if (act->n_inf_max == 0 && act->max <= rhs + FEAS_TOL)
+        else if (act->n_inf_max == 0 &&
+                 act->max <= rhs + CANCEL_TOL_REL * act_scale(act, rhs))
         {
             UPDATE_TAG(return_tag, R_TAG_RHS_INF);
         }
@@ -332,7 +349,8 @@ static inline RowTag check_activity(const Activity *act, double lhs, double rhs,
         {
             return R_TAG_INFEAS;
         }
-        else if (act->n_inf_min == 0 && act->min >= lhs - FEAS_TOL)
+        else if (act->n_inf_min == 0 &&
+                 act->min >= lhs - CANCEL_TOL_REL * act_scale(act, lhs))
         {
             UPDATE_TAG(return_tag, R_TAG_LHS_INF);
         }
@@ -750,6 +768,23 @@ void clean_small_coeff_A(Matrix *A, const Bound *bounds, const RowTag *row_tags,
     }
 }
 
+/* The value a column with close bounds is fixed at: an integral bound if
+   there is one, else the midpoint. */
+static inline double value_between_bounds(Bound bound)
+{
+    if (IS_INTEGRAL(bound.lb))
+    {
+        return bound.lb;
+    }
+
+    if (IS_INTEGRAL(bound.ub))
+    {
+        return bound.ub;
+    }
+
+    return 0.5 * (bound.lb + bound.ub);
+}
+
 PresolveStatus remove_variables_with_close_bounds(Problem *prob)
 {
     Constraints *constraints = prob->constraints;
@@ -776,20 +811,16 @@ PresolveStatus remove_variables_with_close_bounds(Problem *prob)
         // Empty columns are fixed by remove_empty_cols (fix_col requires a
         // non-empty column); fixing them here as well would add their
         // objective contribution to the offset twice.
-        if (col_sizes[ii] > 0 && IS_EQUAL_FEAS_TOL(bounds[ii].lb, bounds[ii].ub))
+        // A column with close bounds is fixed when the bounds meet up to
+        // rounding, or when fixing it inside its interval is negligible for
+        // every row it appears in (which includes bounds that cross within
+        // the tolerance). The width is tested first to keep this loop cheap.
+        double width = bounds[ii].ub - bounds[ii].lb;
+        if (col_sizes[ii] > 0 && width <= FEAS_TOL &&
+            (IS_EQUAL_REL(bounds[ii].lb, bounds[ii].ub) ||
+             is_fixing_negligible(constraints, (int) ii, width)))
         {
-            // fix at integral bound or at midpoint
-            double lb = bounds[ii].lb, ub = bounds[ii].ub;
-            double val = 0.5 * (lb + ub);
-            if (IS_INTEGRAL(lb))
-            {
-                val = lb;
-            }
-            else if (IS_INTEGRAL(ub))
-            {
-                val = ub;
-            }
-            fix_col(prob, (int) ii, val);
+            fix_col(prob, (int) ii, value_between_bounds(bounds[ii]));
         }
     }
 
@@ -797,4 +828,35 @@ PresolveStatus remove_variables_with_close_bounds(Problem *prob)
     delete_fixed_cols_from_problem(prob);
     delete_inactive_cols_from_A_and_AT(constraints);
     return UNCHANGED;
+}
+
+void fix_cols_with_equal_bounds(Problem *prob)
+{
+    Constraints *constraints = prob->constraints;
+    const Bound *bounds = constraints->bounds;
+    const ColTag *col_tags = constraints->col_tags;
+    const int *col_sizes = constraints->state->col_sizes;
+    iVec *queue = constraints->state->equal_bound_cols;
+
+    for (size_t ii = 0; ii < queue->len; ++ii)
+    {
+        int col = queue->data[ii];
+        double lb = bounds[col].lb, ub = bounds[col].ub;
+
+        // Since it was queued the column can have been fixed, substituted or
+        // emptied (an empty column is left to remove_empty_cols), or merged
+        // with a parallel column, which widens its bounds.
+        if (col_sizes[col] <= 0 ||
+            HAS_TAG(col_tags[col], (C_TAG_INACTIVE | C_TAG_LB_INF | C_TAG_UB_INF)) ||
+            !(lb >= ub || IS_EQUAL_REL(lb, ub)))
+        {
+            continue;
+        }
+
+        fix_col(prob, col, value_between_bounds(bounds[col]));
+    }
+
+    iVec_clear_no_resize(queue);
+    delete_fixed_cols_from_problem(prob);
+    delete_inactive_cols_from_A_and_AT(constraints);
 }
