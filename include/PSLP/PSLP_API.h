@@ -49,6 +49,19 @@ extern "C"
     struct Problem;
     struct PresolveStats;
 
+    /* Scaling of the folded problem. A folded column stands for a class of n
+       columns and a folded row for a class of m rows.
+       - FOLD_SCALING_SUM: no scaling, the folded variable is the common value
+         of its class.
+       - FOLD_SCALING_ORTHONORMAL: folded columns are scaled by 1 / sqrt(n) and
+         folded rows by sqrt(m), which makes the folded problem an orthonormal
+         image of the symmetric subspace of the original. */
+    typedef enum
+    {
+        FOLD_SCALING_SUM = 0,
+        FOLD_SCALING_ORTHONORMAL = 1
+    } FoldScaling;
+
     typedef struct
     {
         bool ston_cols;
@@ -61,7 +74,7 @@ extern "C"
         bool dual_fix;
         bool relax_bounds;
         bool lp_fold;
-        bool fold_orthonormal;
+        FoldScaling fold_scaling;
         bool row_differencing;
         double max_time;
         bool verbose;

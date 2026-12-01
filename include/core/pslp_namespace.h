@@ -103,6 +103,7 @@
 #define fold_postsolve pslp_fold_postsolve
 #define fold_problem pslp_fold_problem
 #define fold_reason_string pslp_fold_reason_string
+#define fold_scale pslp_fold_scale
 #define fold_start_colours pslp_fold_start_colours
 #define fold_workspace_free pslp_fold_workspace_free
 #define fold_workspace_new pslp_fold_workspace_new

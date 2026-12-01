@@ -148,6 +148,7 @@ static FoldOptions fold_test_options(double min_reduction)
     options.min_reduction = min_reduction;
     options.work_budget = 100.0;
     options.max_rounds = 8192;
+    options.scaling = FOLD_SCALING_SUM;
     return options;
 }
 
@@ -867,7 +868,7 @@ static void apply_result_free(FoldApplyResult *r)
     fold_maps_free(r->maps);
 }
 
-static FoldApplyResult run_apply(const FoldTestLP *P)
+static FoldApplyResult run_apply_scaled(const FoldTestLP *P, FoldScaling scaling)
 {
     FoldApplyResult r;
     memset(&r, 0, sizeof(r));
@@ -902,12 +903,18 @@ static FoldApplyResult run_apply(const FoldTestLP *P)
     r.detect_reason = r.reason;
     if (r.reason == FOLD_FOLDABLE)
     {
+        r.maps->scaling = scaling;
         r.reason = fold_apply(r.A, r.lhs, r.rhs, r.row_tags, r.bounds, r.col_tags,
                               r.c, r.maps, &r.folded);
     }
     free_matrix(AT);
     free(work);
     return r;
+}
+
+static FoldApplyResult run_apply(const FoldTestLP *P)
+{
+    return run_apply_scaled(P, FOLD_SCALING_SUM);
 }
 
 /* NULL if the folded problem equals E with costs scaled by 'cost_factor'. */
@@ -1226,6 +1233,56 @@ static const char *test_fold_postsolve_class_sizes(void)
     return 0;
 }
 
+/* The LP of test_fold_postsolve_class_sizes with the orthonormal scaling. The
+   row class has size 2 and the column class size 3: the folded entry 3 is
+   scaled by sqrt(2) / sqrt(3), the sides by sqrt(2), the bound by sqrt(3) and
+   the cost -3 becomes -sqrt(3). */
+static const char *test_fold_postsolve_orthonormal_class_sizes(void)
+{
+    static const int Ap[3] = {0, 3, 6}, Ai[6] = {0, 1, 2, 0, 1, 2};
+    static const double Ax[6] = {1, 1, 1, 1, 1, 1};
+    const double s2 = sqrt(2.0), s3 = sqrt(3.0);
+    FoldTestLP p = flp_new(2, 3, 6, Ap, Ai, Ax);
+    flp_fill_rows(&p, 1.5, 1.5);
+    flp_fill_cols(&p, 0, 0.5, -1);
+    FoldApplyResult r = run_apply_scaled(&p, FOLD_SCALING_ORTHONORMAL);
+    mu_assert("expected foldable", r.reason == FOLD_FOLDABLE);
+    FoldTestLP f = folded_lp(&r);
+    mu_assert("folded 1 x 1", f.m == 1 && f.n == 1 && f.nnz == 1);
+    mu_assert("entry scaled by sqrt(2) / sqrt(3)",
+              fabs(f.Ax[0] - 3.0 * s2 / s3) < 1e-15);
+    mu_assert("sides scaled by sqrt(2)", fabs(f.lhs[0] - 1.5 * s2) < 1e-15 &&
+                                             fabs(f.rhs[0] - 1.5 * s2) < 1e-15);
+    mu_assert("bounds scaled by sqrt(3)",
+              f.lb[0] == 0.0 && fabs(f.ub[0] - 0.5 * s3) < 1e-15);
+    mu_assert("cost divided by sqrt(3)", fabs(f.c[0] + s3) < 1e-15);
+
+    double x_f[1] = {0.5 * s3}, y_f[1] = {-0.5 / s2}, z_f[1] = {-0.5 * s3};
+    ProblemData folded = lp_problem(&f);
+    mu_assert("folded point is KKT", is_kkt_point(&folded, x_f, y_f, z_f, 1e-9));
+    double x[3], y[2], z[3];
+    fold_postsolve(r.maps, p.m, p.n, x_f, y_f, z_f, x, y, z);
+    for (int j = 0; j < 3; j++)
+    {
+        mu_assert("x", fabs(x[j] - 0.5) < 1e-15);
+        mu_assert("z", fabs(z[j] + 0.5) < 1e-15);
+    }
+    for (int i = 0; i < 2; i++)
+    {
+        mu_assert("y", fabs(y[i] + 0.25) < 1e-15);
+    }
+    ProblemData original = lp_problem(&p);
+    mu_assert("lifted point is KKT", is_kkt_point(&original, x, y, z, 1e-9));
+    double x_back[1], y_back[1];
+    fold_map_to_folded(r.maps, p.m, p.n, x, y, x_back, y_back);
+    mu_assert("forward map inverts the postsolve",
+              fabs(x_back[0] - x_f[0]) < 1e-15 && fabs(y_back[0] - y_f[0]) < 1e-15);
+    flp_free(&f);
+    apply_result_free(&r);
+    flp_free(&p);
+    return 0;
+}
+
 /* ---- through the presolver ----------------------------------------------- */
 
 static Presolver *fold_presolver(const FoldTestLP *p, const Settings *stgs)
@@ -1240,7 +1297,7 @@ static Settings *fold_only_settings(void)
     Settings *stgs = default_settings();
     set_settings_false(stgs);
     stgs->lp_fold = true;
-    stgs->fold_orthonormal = false;
+    stgs->fold_scaling = FOLD_SCALING_SUM;
     return stgs;
 }
 
@@ -1325,11 +1382,12 @@ static const char *test_fold_presolver_orthonormal(void)
     const double s3 = sqrt(3.0);
     FoldTestLP p = simplex_copies();
     Settings *stgs = fold_only_settings();
-    stgs->fold_orthonormal = true;
+    stgs->fold_scaling = FOLD_SCALING_ORTHONORMAL;
     Presolver *presolver = fold_presolver(&p, stgs);
     mu_assert("presolver", presolver != NULL);
     mu_assert("maps orthonormal",
-              presolver->prob->constraints->state->work->fold_maps->orthonormal);
+              presolver->prob->constraints->state->work->fold_maps->scaling ==
+                  FOLD_SCALING_ORTHONORMAL);
     mu_assert("presolve", run_presolver(presolver) != INFEASIBLE);
     const ProblemData *reduced = presolver->reduced_prob;
     mu_assert("reduced 1 x 2",
@@ -1665,6 +1723,7 @@ static const char *all_tests_fold(void)
     mu_run_test(test_fold_apply_random, counter_fold);
     mu_run_test(test_fold_postsolve_lift, counter_fold);
     mu_run_test(test_fold_postsolve_class_sizes, counter_fold);
+    mu_run_test(test_fold_postsolve_orthonormal_class_sizes, counter_fold);
     mu_run_test(test_fold_presolver_lift, counter_fold);
     mu_run_test(test_fold_presolver_orthonormal, counter_fold);
     mu_run_test(test_fold_presolver_min_reduction, counter_fold);
