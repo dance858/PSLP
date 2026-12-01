@@ -19,6 +19,8 @@
 #ifndef FOLD_H
 #define FOLD_H
 
+#include "PSLP_API.h"
+
 /* LP folding. Rows whose entries agree, class by class of the columns, and
    columns whose entries agree, class by class of the rows, form the coarsest
    equitable partition that refines the partition by line data (lhs, rhs) and
@@ -44,6 +46,7 @@ typedef struct FoldOptions
     double min_reduction; /* Removable-entry bound required, as a share of nnz. */
     double work_budget;   /* Work allowed, in multiples of nnz. */
     int max_rounds;
+    FoldScaling scaling;
 } FoldOptions;
 
 /*  FoldMaps is used to keep track of the row and column classes.
@@ -68,7 +71,18 @@ typedef struct FoldMaps
     int *col_class_size; /* size: n_cols_folded */
     int n_rows_folded;
     int n_cols_folded;
+    FoldScaling scaling;
 } FoldMaps;
+
+/* Scale of a folded row or column whose class has 'class_size' members. This
+   is the only place that defines a scaling: with d the scale of a folded
+   column and e the scale of a folded row, the sum-convention fold is scaled as
+
+       entry * e / d,   lhs and rhs * e,   bounds * d,   cost / d,
+
+   and a point of the scaled problem relates to one of the sum convention by
+   x * d, y / e and z / d. */
+double fold_scale(FoldScaling scaling, int class_size);
 
 typedef struct FoldStats
 {

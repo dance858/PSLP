@@ -26,13 +26,16 @@ void fold_postsolve(const FoldMaps *maps, int n_rows, int n_cols,
     for (int col = 0; col < n_cols; ++col)
     {
         int folded_col = maps->folded_col[col];
-        x[col] = x_folded[folded_col];
-        z[col] = z_folded[folded_col] / maps->col_class_size[folded_col];
+        int size = maps->col_class_size[folded_col];
+        double scale = fold_scale(maps->scaling, size);
+        x[col] = x_folded[folded_col] / scale;
+        z[col] = z_folded[folded_col] * scale / size;
     }
     for (int row = 0; row < n_rows; ++row)
     {
         int folded_row = maps->folded_row[row];
-        y[row] = y_folded[folded_row] / maps->row_class_size[folded_row];
+        int size = maps->row_class_size[folded_row];
+        y[row] = y_folded[folded_row] * fold_scale(maps->scaling, size) / size;
     }
 }
 
@@ -49,7 +52,9 @@ void fold_map_to_folded(const FoldMaps *maps, int n_rows, int n_cols,
         }
         for (int folded_col = 0; folded_col < maps->n_cols_folded; ++folded_col)
         {
-            x_folded[folded_col] /= maps->col_class_size[folded_col];
+            int size = maps->col_class_size[folded_col];
+            x_folded[folded_col] =
+                x_folded[folded_col] / size * fold_scale(maps->scaling, size);
         }
     }
     if (y_folded)
@@ -58,6 +63,11 @@ void fold_map_to_folded(const FoldMaps *maps, int n_rows, int n_cols,
         for (int row = 0; row < n_rows; ++row)
         {
             y_folded[maps->folded_row[row]] += y[row];
+        }
+        for (int folded_row = 0; folded_row < maps->n_rows_folded; ++folded_row)
+        {
+            y_folded[folded_row] /=
+                fold_scale(maps->scaling, maps->row_class_size[folded_row]);
         }
     }
 }
