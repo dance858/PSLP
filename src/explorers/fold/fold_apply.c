@@ -167,8 +167,7 @@ double fold_scale(FoldScaling scaling, int class_size)
     }
 }
 
-/* Scales the sum-convention fold. With FOLD_SCALING_SUM every scale is 1.0 and
-   the data is left bit for bit as it is. */
+/* Scales the sum-convention fold. */
 static void fold_scale_problem(Matrix *A_new, const FoldMaps *maps, double *lhs,
                                double *rhs, Bound *bounds, double *c)
 {
@@ -268,7 +267,10 @@ FoldReason fold_apply(const Matrix *A, double *lhs, double *rhs, RowTag *row_tag
     fold_row_sides(maps, n_rows, lhs, rhs, row_tags);
     fold_bounds(maps, n_cols, bounds, col_tags);
     fold_objective(maps, n_cols, c);
-    fold_scale_problem(A_new, maps, lhs, rhs, bounds, c);
+    if (maps->scaling != FOLD_SCALING_SUM)
+    {
+        fold_scale_problem(A_new, maps, lhs, rhs, bounds, c);
+    }
     *folded = A_new;
     return FOLD_FOLDABLE;
 }
