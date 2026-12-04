@@ -1516,6 +1516,107 @@ static char *test_23_parallel_rows_large_coeffs_parallel()
     return 0;
 }
 
+/* Index of the only active row, or -1 when there is not exactly one. */
+static int only_active_row(const Constraints *constraints, int n_rows)
+{
+    int row = -1;
+    for (int i = 0; i < n_rows; ++i)
+    {
+        if (!HAS_TAG(constraints->row_tags[i], R_TAG_INACTIVE))
+        {
+            if (row != -1)
+            {
+                return -1;
+            }
+            row = i;
+        }
+    }
+    return row;
+}
+
+/* Runs parallel rows on rows that are all x1 + x2. One row must be left, an
+   equality at 'side', listed once among the doubleton rows. */
+static char *check_rows_merge_to_equality(int n_rows, double *lhs, double *rhs,
+                                          double side)
+{
+    double Ax[] = {1, 1, 1, 1, 1, 1};
+    int Ai[] = {0, 1, 0, 1, 0, 1};
+    int Ap[] = {0, 2, 4, 6};
+    int nnz = 2 * n_rows;
+    int n_cols = 2;
+    double lbs[] = {-INF, -INF};
+    double ubs[] = {INF, INF};
+    double c[] = {0, 0};
+
+    Settings *stgs = default_settings();
+    stgs->lp_fold = false;
+    Presolver *presolver =
+        new_presolver(Ax, Ai, Ap, n_rows, n_cols, nnz, lhs, rhs, lbs, ubs, c, stgs);
+
+    Constraints *constraints = presolver->prob->constraints;
+    PresolveStatus status = remove_parallel_rows(constraints);
+    mu_assert("not infeasible", status != INFEASIBLE);
+
+    int row = only_active_row(constraints, n_rows);
+    mu_assert("one row left", row != -1);
+    mu_assert("lhs <= rhs", constraints->lhs[row] <= constraints->rhs[row]);
+    mu_assert("equality tag", HAS_TAG(constraints->row_tags[row], R_TAG_EQ));
+    mu_assert("lhs == rhs", constraints->lhs[row] == constraints->rhs[row]);
+    mu_assert("side", ABS(constraints->lhs[row] - side) <= 1e-9 * MAX(1.0, side));
+
+    const iVec *dton_rows = constraints->state->dton_rows;
+    int n_listed = 0;
+    for (size_t i = 0; i < dton_rows->len; ++i)
+    {
+        n_listed += (dton_rows->data[i] == row);
+    }
+    mu_assert("listed once as a doubleton row", n_listed == 1);
+
+    PS_FREE(stgs);
+    free_presolver(presolver);
+    return 0;
+}
+
+/* Test 24: the sides cross by 5e-4, inside the infeasibility tolerance at
+   1000. The row that stays must be an equality.
+        x1 + x2 <= 1000
+        x1 + x2 >= 1000.0005 */
+static char *test_24_parallel_rows_sides_cross()
+{
+    double lhs[] = {-INF, 1000.0005};
+    double rhs[] = {1000, INF};
+    return check_rows_merge_to_equality(2, lhs, rhs, 1000.00025);
+}
+
+/* Test 25: test 24 with the rows in the other order. */
+static char *test_25_parallel_rows_sides_cross_swapped()
+{
+    double lhs[] = {1000.0005, -INF};
+    double rhs[] = {INF, 1000};
+    return check_rows_merge_to_equality(2, lhs, rhs, 1000.00025);
+}
+
+/* Test 26: the second row stays and takes both new sides, which cross by
+   0.7e-6. The problem is not infeasible.
+             x1 + x2 <= 5e-7
+        0 <= x1 + x2 <= 10
+             x1 + x2 >= 1.2e-6 */
+static char *test_26_parallel_rows_both_sides_within_tol()
+{
+    double lhs[] = {-INF, 0, 1.2e-6};
+    double rhs[] = {5e-7, 10, INF};
+    return check_rows_merge_to_equality(3, lhs, rhs, 8.5e-7);
+}
+
+/* Test 27: test 26 with the new lhs 8e-7. The row is listed once among the
+   doubleton rows. */
+static char *test_27_parallel_rows_equality_once()
+{
+    double lhs[] = {-INF, 0, 8e-7};
+    double rhs[] = {5e-7, 10, INF};
+    return check_rows_merge_to_equality(3, lhs, rhs, 6.5e-7);
+}
+
 static const char *all_tests_parallel_rows()
 {
     mu_run_test(test_1_parallel_rows, counter_parallel_rows);
@@ -1543,6 +1644,10 @@ static const char *all_tests_parallel_rows()
     mu_run_test(test_22_parallel_rows_small_entry_not_parallel,
                 counter_parallel_rows);
     mu_run_test(test_23_parallel_rows_large_coeffs_parallel, counter_parallel_rows);
+    mu_run_test(test_24_parallel_rows_sides_cross, counter_parallel_rows);
+    mu_run_test(test_25_parallel_rows_sides_cross_swapped, counter_parallel_rows);
+    mu_run_test(test_26_parallel_rows_both_sides_within_tol, counter_parallel_rows);
+    mu_run_test(test_27_parallel_rows_equality_once, counter_parallel_rows);
 
     return 0;
 }

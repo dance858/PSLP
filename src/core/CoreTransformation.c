@@ -450,49 +450,69 @@ bool implied_free_from_below_by_row(double Aik, const ConstRowView *row, double 
     return (lb - implied_lb <= 0);
 }
 
-PresolveStatus change_rhs_of_ineq(RowView *row, double new_rhs, Lock *locks,
-                                  iVec *dton_rows, PostsolveInfo *postsolve_info,
-                                  int other_row_idx, double ratio)
+PresolveStatus change_sides_of_ineq(RowView *row, double new_lhs, int lhs_row,
+                                    double lhs_ratio, double new_rhs, int rhs_row,
+                                    double rhs_ratio, Lock *locks, iVec *dton_rows,
+                                    PostsolveInfo *postsolve_info)
 {
     assert(!HAS_TAG(*row->tag, (R_TAG_EQ | R_TAG_INACTIVE)));
-    assert(!IS_ABS_INF(new_rhs));
-    assert(other_row_idx >= 0);
+    assert(lhs_row >= 0 || rhs_row >= 0);
+    bool lhs_changes = lhs_row >= 0;
+    bool rhs_changes = rhs_row >= 0;
+    bool was_lhs_inf = HAS_TAG(*row->tag, R_TAG_LHS_INF);
+    bool was_rhs_inf = HAS_TAG(*row->tag, R_TAG_RHS_INF);
+    assert(!lhs_changes ||
+           (!IS_ABS_INF(new_lhs) && (was_lhs_inf || *row->lhs < new_lhs)));
+    assert(!rhs_changes ||
+           (!IS_ABS_INF(new_rhs) && (was_rhs_inf || *row->rhs > new_rhs)));
 
-    if (!HAS_TAG(*row->tag, R_TAG_LHS_INF) && IS_INFEAS_GT(*row->lhs, new_rhs))
+    /* The sides the row ends with. */
+    double lhs = lhs_changes ? new_lhs : *row->lhs;
+    double rhs = rhs_changes ? new_rhs : *row->rhs;
+    bool both_finite =
+        (lhs_changes || !was_lhs_inf) && (rhs_changes || !was_rhs_inf);
+
+    if (both_finite && IS_INFEAS_GT(lhs, rhs))
     {
         return INFEASIBLE;
     }
 
-    bool is_rhs_inf = HAS_TAG(*row->tag, R_TAG_RHS_INF);
-    assert(is_rhs_inf || *row->rhs > new_rhs);
-
-    // -------------------------------------------------------------------------
-    //                          update locks
-    // -------------------------------------------------------------------------
-    size_t len = (size_t) *row->len;
-    if (is_rhs_inf)
+    /* A side that becomes finite adds a lock to every column of the row. */
+    int len = *row->len;
+    bool new_rhs_lock = rhs_changes && was_rhs_inf;
+    bool new_lhs_lock = lhs_changes && was_lhs_inf;
+    for (int idx = 0; idx < len; ++idx)
     {
-        for (size_t i = 0; i < len; ++i)
-        {
-            if (row->vals[i] > 0)
-            {
-                locks[row->cols[i]].up++;
-            }
-            else
-            {
-                locks[row->cols[i]].down++;
-            }
-        }
+        Lock *lock = locks + row->cols[idx];
+        bool is_pos = row->vals[idx] > 0;
+        lock->up += (new_rhs_lock && is_pos) + (new_lhs_lock && !is_pos);
+        lock->down += (new_rhs_lock && !is_pos) + (new_lhs_lock && is_pos);
     }
 
-    // update row tag and the actual rhs
-    *row->rhs = new_rhs;
-    REMOVE_TAG(*row->tag, R_TAG_RHS_INF);
-
-    // check if the row becomes an equality constraint
-    if (!HAS_TAG(*row->tag, R_TAG_LHS_INF) &&
-        IS_EQUAL_FEAS_TOL(*row->lhs, *row->rhs))
+    /* One record per changed side. When the row becomes an equality both are
+       needed. The sign of its dual decides which source row receives it. */
+    if (rhs_changes)
     {
+        *row->rhs = new_rhs;
+        REMOVE_TAG(*row->tag, R_TAG_RHS_INF);
+        save_retrieval_rhs_or_lhs_change(postsolve_info, row->i, row->vals,
+                                         row->cols, (size_t) len, new_rhs, rhs_row,
+                                         rhs_ratio, false);
+    }
+    if (lhs_changes)
+    {
+        *row->lhs = new_lhs;
+        REMOVE_TAG(*row->tag, R_TAG_LHS_INF);
+        save_retrieval_rhs_or_lhs_change(postsolve_info, row->i, row->vals,
+                                         row->cols, (size_t) len, new_lhs, lhs_row,
+                                         lhs_ratio, true);
+    }
+
+    /* Sides that coincide or cross within the tolerances make the row an
+       equality at their midpoint. */
+    if (both_finite && rhs - lhs <= FEAS_TOL)
+    {
+        *row->lhs = 0.5 * (lhs + rhs);
         *row->rhs = *row->lhs;
         UPDATE_TAG(*row->tag, R_TAG_EQ);
 
@@ -501,69 +521,6 @@ PresolveStatus change_rhs_of_ineq(RowView *row, double new_rhs, Lock *locks,
             iVec_append(dton_rows, row->i);
         }
     }
-
-    // dual postsolve
-    save_retrieval_rhs_or_lhs_change(postsolve_info, row->i, row->vals, row->cols,
-                                     len, new_rhs, other_row_idx, ratio, false);
-
-    return REDUCED;
-}
-
-PresolveStatus change_lhs_of_ineq(RowView *row, double new_lhs, Lock *locks,
-                                  iVec *dton_rows, PostsolveInfo *postsolve_info,
-                                  int other_row_idx, double ratio)
-{
-    assert(!HAS_TAG(*row->tag, (R_TAG_EQ | R_TAG_INACTIVE)));
-    assert(!IS_ABS_INF(new_lhs));
-    assert(other_row_idx >= 0);
-
-    if (!HAS_TAG(*row->tag, R_TAG_RHS_INF) && IS_INFEAS_LT(*row->rhs, new_lhs))
-    {
-        return INFEASIBLE;
-    }
-
-    bool is_lhs_inf = HAS_TAG(*row->tag, R_TAG_LHS_INF);
-    assert(is_lhs_inf || *row->lhs < new_lhs);
-
-    // -------------------------------------------------------------------------
-    //                          update locks
-    // -------------------------------------------------------------------------
-    size_t len = (size_t) *row->len;
-    if (is_lhs_inf)
-    {
-        for (size_t i = 0; i < len; ++i)
-        {
-            if (row->vals[i] > 0)
-            {
-                locks[row->cols[i]].down++;
-            }
-            else
-            {
-                locks[row->cols[i]].up++;
-            }
-        }
-    }
-
-    // update row tag and the actual lhs
-    *row->lhs = new_lhs;
-    REMOVE_TAG(*row->tag, R_TAG_LHS_INF);
-
-    // check if the row becomes an equality constraint
-    if (!HAS_TAG(*row->tag, R_TAG_RHS_INF) &&
-        IS_EQUAL_FEAS_TOL(*row->rhs, *row->lhs))
-    {
-        *row->lhs = *row->rhs;
-        UPDATE_TAG(*row->tag, R_TAG_EQ);
-
-        if (len == 2)
-        {
-            iVec_append(dton_rows, row->i);
-        }
-    }
-
-    // dual postsolve
-    save_retrieval_rhs_or_lhs_change(postsolve_info, row->i, row->vals, row->cols,
-                                     len, new_lhs, other_row_idx, ratio, true);
 
     return REDUCED;
 }
