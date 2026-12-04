@@ -629,36 +629,22 @@ static inline PresolveStatus process_single_bin(const Constraints *constraints,
                                             constraints->rhs + remaining_row_idx,
                                             row_tag, remaining_row_idx);
 
-        if (!is_rhs_inf_remaining_row &&
-            remaining_row_new_rhs != rhs[remaining_row_idx])
+        bool rhs_changes = !is_rhs_inf_remaining_row &&
+                           remaining_row_new_rhs != rhs[remaining_row_idx];
+        bool lhs_changes = !is_lhs_inf_remaining_row &&
+                           remaining_row_new_lhs != lhs[remaining_row_idx];
+        assert(!rhs_changes || other_row_rhs_index >= 0);
+        assert(!lhs_changes || other_row_lhs_index >= 0);
+
+        if ((rhs_changes || lhs_changes) &&
+            change_sides_of_ineq(
+                &remaining_row, remaining_row_new_lhs,
+                lhs_changes ? other_row_lhs_index : -1, other_row_lhs_scale_factor,
+                remaining_row_new_rhs, rhs_changes ? other_row_rhs_index : -1,
+                other_row_rhs_scale_factor, constraints->state->col_locks,
+                constraints->state->dton_rows, postsolve_info) == INFEASIBLE)
         {
-            assert(!IS_ABS_INF(remaining_row_new_rhs));
-            assert(remaining_row_new_rhs < rhs[remaining_row_idx]);
-
-            if (change_rhs_of_ineq(&remaining_row, remaining_row_new_rhs,
-                                   constraints->state->col_locks,
-                                   constraints->state->dton_rows, postsolve_info,
-                                   other_row_rhs_index,
-                                   other_row_rhs_scale_factor) == INFEASIBLE)
-            {
-                return INFEASIBLE;
-            }
-        }
-
-        if (!is_lhs_inf_remaining_row &&
-            remaining_row_new_lhs != lhs[remaining_row_idx])
-        {
-            assert(!IS_ABS_INF(remaining_row_new_lhs));
-            assert(remaining_row_new_lhs > lhs[remaining_row_idx]);
-
-            if (change_lhs_of_ineq(&remaining_row, remaining_row_new_lhs,
-                                   constraints->state->col_locks,
-                                   constraints->state->dton_rows, postsolve_info,
-                                   other_row_lhs_index,
-                                   other_row_lhs_scale_factor) == INFEASIBLE)
-            {
-                return INFEASIBLE;
-            }
+            return INFEASIBLE;
         }
     }
 

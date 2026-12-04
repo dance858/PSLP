@@ -36,8 +36,7 @@
 #define P_row_has_diagonal pslp_P_row_has_diagonal
 #define activities_init_rows pslp_activities_init_rows
 #define bound_tightening_single_row pslp_bound_tightening_single_row
-#define change_lhs_of_ineq pslp_change_lhs_of_ineq
-#define change_rhs_of_ineq pslp_change_rhs_of_ineq
+#define change_sides_of_ineq pslp_change_sides_of_ineq
 #define check_activities pslp_check_activities
 #define clean_small_coeff_A pslp_clean_small_coeff_A
 #define clean_state pslp_clean_state

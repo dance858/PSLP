@@ -67,20 +67,18 @@ PresolveStatus update_ub_with_row(struct Constraints *constraints, int col,
                                   const double *row_vals,
                                   size_t row_len HUGE_BOUND_PARAM);
 
-/* Updates the rhs/lhs of a row. These functions check for infeasibility
-   and also if the row becomes an equality constraint after the bound change.
-   The locks are updated. It also appends to doubleton equality rows
-   if a doubleton inequality row becomes an equality row.
-*/
-PresolveStatus change_rhs_of_ineq(struct RowView *row, double new_rhs,
-                                  struct Lock *locks, iVec *dton_rows,
-                                  struct PostsolveInfo *postsolve_info,
-                                  int other_row_idx, double ratio);
-
-PresolveStatus change_lhs_of_ineq(struct RowView *row, double new_lhs,
-                                  struct Lock *locks, iVec *dton_rows,
-                                  struct PostsolveInfo *postsolve_info,
-                                  int other_row_idx, double ratio);
+/* Gives an inequality row its new sides after parallel rows have been merged
+   into it. lhs_row (rhs_row) is the row the new lhs (rhs) comes from, scaled
+   by lhs_ratio (rhs_ratio), or -1 when that side does not change. Returns
+   INFEASIBLE when the resulting sides cross by more than the tolerance. The
+   row becomes an equality when they coincide or cross within the tolerances,
+   and is then appended to the doubleton rows if it has two entries. Updates
+   the locks and saves one postsolve record per changed side. */
+PresolveStatus change_sides_of_ineq(struct RowView *row, double new_lhs, int lhs_row,
+                                    double lhs_ratio, double new_rhs, int rhs_row,
+                                    double rhs_ratio, struct Lock *locks,
+                                    iVec *dton_rows,
+                                    struct PostsolveInfo *postsolve_info);
 
 /* True when fixing column col anywhere inside an interval of the given width
    is negligible for every row the column appears in. */
