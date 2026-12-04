@@ -1534,9 +1534,8 @@ static int only_active_row(const Constraints *constraints, int n_rows)
     return row;
 }
 
-/* Runs parallel rows on rows that are all x1 + x2 and checks that one row is
-   left, as an equality with lhs == rhs == 'side', and that it
-   is listed once among the doubleton rows. */
+/* Runs parallel rows on rows that are all x1 + x2. One row must be left, an
+   equality at 'side', listed once among the doubleton rows. */
 static char *check_rows_merge_to_equality(int n_rows, double *lhs, double *rhs,
                                           double side)
 {
@@ -1578,9 +1577,8 @@ static char *check_rows_merge_to_equality(int n_rows, double *lhs, double *rhs,
     return 0;
 }
 
-/* Test 24: the two sides cross by 5e-4, which is inside the relative
-   infeasibility tolerance at 1000 but outside the absolute FEAS_TOL. The row
-   that stays must be an equality, not a row with lhs > rhs.
+/* Test 24: the sides cross by 5e-4, inside the infeasibility tolerance at
+   1000. The row that stays must be an equality.
         x1 + x2 <= 1000
         x1 + x2 >= 1000.0005 */
 static char *test_24_parallel_rows_sides_cross()
@@ -1590,8 +1588,7 @@ static char *test_24_parallel_rows_sides_cross()
     return check_rows_merge_to_equality(2, lhs, rhs, 1000.00025);
 }
 
-/* Test 25: as test 24 with the rows in the other order, so the other row
-   stays. */
+/* Test 25: test 24 with the rows in the other order. */
 static char *test_25_parallel_rows_sides_cross_swapped()
 {
     double lhs[] = {1000.0005, -INF};
@@ -1599,10 +1596,8 @@ static char *test_25_parallel_rows_sides_cross_swapped()
     return check_rows_merge_to_equality(2, lhs, rhs, 1000.00025);
 }
 
-/* Test 26: the row that stays (the second) takes a new rhs and a new lhs that
-   differ by 0.7e-6, inside FEAS_TOL. The new rhs alone is within FEAS_TOL of
-   the old lhs 0, and the new lhs is 1.2e-6 from it; the problem is not
-   infeasible.
+/* Test 26: the second row stays and takes both new sides, which cross by
+   0.7e-6. The problem is not infeasible.
              x1 + x2 <= 5e-7
         0 <= x1 + x2 <= 10
              x1 + x2 >= 1.2e-6 */
@@ -1613,12 +1608,8 @@ static char *test_26_parallel_rows_both_sides_within_tol()
     return check_rows_merge_to_equality(3, lhs, rhs, 8.5e-7);
 }
 
-/* Test 27: as test 26 with the new lhs 8e-7, within FEAS_TOL of the old lhs
-   as well. The row becomes an equality once, so it is listed once among the
-   doubleton rows.
-             x1 + x2 <= 5e-7
-        0 <= x1 + x2 <= 10
-             x1 + x2 >= 8e-7 */
+/* Test 27: test 26 with the new lhs 8e-7. The row is listed once among the
+   doubleton rows. */
 static char *test_27_parallel_rows_equality_once()
 {
     double lhs[] = {-INF, 0, 8e-7};

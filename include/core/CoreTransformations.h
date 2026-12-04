@@ -67,9 +67,9 @@ PresolveStatus update_ub_with_row(struct Constraints *constraints, int col,
                                   const double *row_vals,
                                   size_t row_len HUGE_BOUND_PARAM);
 
-/* Gives an inequality row its new sides after parallel rows have been merged
-   into it. lhs_row (rhs_row) is the row the new lhs (rhs) comes from, scaled
-   by lhs_ratio (rhs_ratio), or -1 when that side does not change. Returns
+/* Gives an inequality row new sides. lhs_row (rhs_row) is the row the new lhs
+   (rhs) comes from, scaled by lhs_ratio (rhs_ratio), or -1 when that side
+   does not change. Returns
    INFEASIBLE when the resulting sides cross by more than the tolerance. The
    row becomes an equality when they coincide or cross within the tolerances,
    and is then appended to the doubleton rows if it has two entries. Updates

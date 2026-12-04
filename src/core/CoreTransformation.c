@@ -478,33 +478,15 @@ PresolveStatus change_sides_of_ineq(RowView *row, double new_lhs, int lhs_row,
     }
 
     /* A side that becomes finite adds a lock to every column of the row. */
-    size_t len = (size_t) *row->len;
-    for (size_t i = 0; i < len; ++i)
+    int len = *row->len;
+    bool new_rhs_lock = rhs_changes && was_rhs_inf;
+    bool new_lhs_lock = lhs_changes && was_lhs_inf;
+    for (int idx = 0; idx < len; ++idx)
     {
-        Lock *lock = locks + row->cols[i];
-        bool is_pos = row->vals[i] > 0;
-        if (rhs_changes && was_rhs_inf)
-        {
-            if (is_pos)
-            {
-                lock->up++;
-            }
-            else
-            {
-                lock->down++;
-            }
-        }
-        if (lhs_changes && was_lhs_inf)
-        {
-            if (is_pos)
-            {
-                lock->down++;
-            }
-            else
-            {
-                lock->up++;
-            }
-        }
+        Lock *lock = locks + row->cols[idx];
+        bool is_pos = row->vals[idx] > 0;
+        lock->up += (new_rhs_lock && is_pos) + (new_lhs_lock && !is_pos);
+        lock->down += (new_rhs_lock && !is_pos) + (new_lhs_lock && is_pos);
     }
 
     /* One record per changed side. When the row becomes an equality both are
@@ -514,16 +496,16 @@ PresolveStatus change_sides_of_ineq(RowView *row, double new_lhs, int lhs_row,
         *row->rhs = new_rhs;
         REMOVE_TAG(*row->tag, R_TAG_RHS_INF);
         save_retrieval_rhs_or_lhs_change(postsolve_info, row->i, row->vals,
-                                         row->cols, len, new_rhs, rhs_row, rhs_ratio,
-                                         false);
+                                         row->cols, (size_t) len, new_rhs, rhs_row,
+                                         rhs_ratio, false);
     }
     if (lhs_changes)
     {
         *row->lhs = new_lhs;
         REMOVE_TAG(*row->tag, R_TAG_LHS_INF);
         save_retrieval_rhs_or_lhs_change(postsolve_info, row->i, row->vals,
-                                         row->cols, len, new_lhs, lhs_row, lhs_ratio,
-                                         true);
+                                         row->cols, (size_t) len, new_lhs, lhs_row,
+                                         lhs_ratio, true);
     }
 
     /* Sides that coincide or cross within the tolerances make the row an
