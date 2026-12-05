@@ -56,9 +56,11 @@
 #define IS_LT_FEAS_TOL(x, y) ((y) - (x) >= FEAS_TOL)
 #define IS_HUGE(x) (ABS(x) >= HUGE_VAL_PS)
 
-/* Equal up to rounding noise relative to the larger magnitude. For decisions
-   where any tolerance changes the problem itself, such as merging parallel
-   columns, which keeps only one of the two costs. */
+/* Equal up to rounding noise relative to the larger magnitude. Used for the
+   cost test of parallel columns, which is far tighter than the coefficient
+   test (PARALLEL_TOL_REL): columns whose costs differ have an exact
+   alternative (the dominated-column fix), whereas merging them gives an
+   objective error of (cost mismatch) * x_k, unbounded when x_k is. */
 #define IS_EQUAL_REL(x, y) (ABS((x) - (y)) <= CANCEL_TOL_REL * MAX(ABS(x), ABS(y)))
 
 /* a - b, set to zero when it is rounding noise relative to the two operands.

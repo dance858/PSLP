@@ -32,7 +32,7 @@
 #include "thread_pool.h"
 #include "utils.h"
 #include <PSLP_warnings.h>
-#include <math.h> // For round()
+#include <math.h> // For llround()
 #include <stdint.h>
 #include <string.h>
 
@@ -74,7 +74,8 @@ static inline uint32_t hash_double_array_with_scale(const double *arr, int size)
     uint32_t hash = 5381;
     for (int i = 0; i < size; i++)
     {
-        uint32_t scaled = (uint32_t) (round((arr[i] * scale) * INV_PRECISION));
+        uint32_t scaled =
+            (uint32_t) (int32_t) llround((arr[i] * scale) * INV_PRECISION);
         hash = ((hash << 5) + hash) + scaled;
     }
 

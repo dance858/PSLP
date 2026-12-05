@@ -658,7 +658,6 @@ PresolveStatus remove_empty_cols(Problem *prob)
             }
 
             val = bounds[k].ub;
-            bounds[k].lb = bounds[k].ub;
         }
         // ------------------------------------------------------------------
         //                   fix variable to lower bound
@@ -672,8 +671,10 @@ PresolveStatus remove_empty_cols(Problem *prob)
             }
 
             val = bounds[k].lb;
-            bounds[k].ub = bounds[k].lb;
         }
+
+        bounds[k].lb = val;
+        bounds[k].ub = val;
 
         // mark column as fixed (not appended to fixed_cols_to_delete since
         // there are no coefficients to delete from A and AT)

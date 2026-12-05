@@ -58,7 +58,7 @@ static inline PresolveStatus _simple_dual_fix(Problem *prob, double ck, double l
     // ---------------------------------------------------
     if (ck < 0 && lock.up == 0)
     {
-        if (ck != 0 && HAS_TAG(col_tag, C_TAG_UB_INF))
+        if (HAS_TAG(col_tag, C_TAG_UB_INF))
         {
             return UNBNDORINFEAS;
         }
