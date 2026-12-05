@@ -53,7 +53,7 @@ static void handle_impl_free_from_above_eq(RowView *row, int k, double Aik,
     if (Aik > 0)
     {
         /* modify constraint */
-        *row->rhs -= lb * Aik;
+        *row->rhs = sub_cancelling(*row->rhs, lb * Aik);
         *row->lhs = -INF;
         RESET_TAG(*row->tag, R_TAG_LHS_INF);
 
@@ -89,7 +89,7 @@ static void handle_impl_free_from_above_eq(RowView *row, int k, double Aik,
     else
     {
         /* modify constraint and update locks */
-        *row->lhs -= lb * Aik;
+        *row->lhs = sub_cancelling(*row->lhs, lb * Aik);
         *row->rhs = INF;
         RESET_TAG(*row->tag, R_TAG_RHS_INF);
         update_locks_eq_to_ineq(locks, row->vals, row->cols, *row->len, false);
@@ -144,7 +144,7 @@ static void handle_impl_free_from_below_eq(RowView *row, int k, double Aik,
     if (Aik > 0)
     {
         /* modify constraint */
-        *row->lhs -= ub * Aik;
+        *row->lhs = sub_cancelling(*row->lhs, ub * Aik);
         *row->rhs = INF;
         RESET_TAG(*row->tag, R_TAG_RHS_INF);
 
@@ -180,7 +180,7 @@ static void handle_impl_free_from_below_eq(RowView *row, int k, double Aik,
     else
     {
         /* modify constraint and update locks*/
-        *row->rhs -= ub * Aik;
+        *row->rhs = sub_cancelling(*row->rhs, ub * Aik);
         *row->lhs = -INF;
         RESET_TAG(*row->tag, R_TAG_LHS_INF);
         update_locks_eq_to_ineq(locks, row->vals, row->cols, *row->len, true);
@@ -326,13 +326,13 @@ static void fix_col_ston(double val, double Aik, RowView *row, ColView *col,
     // update lhs
     if (!HAS_TAG(*row->tag, R_TAG_LHS_INF))
     {
-        *row->lhs -= Aik * val;
+        *row->lhs = sub_cancelling(*row->lhs, Aik * val);
     }
 
     // update rhs
     if (!HAS_TAG(*row->tag, R_TAG_RHS_INF))
     {
-        *row->rhs -= Aik * val;
+        *row->rhs = sub_cancelling(*row->rhs, Aik * val);
     }
 
     // update min activity

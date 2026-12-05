@@ -1318,6 +1318,50 @@ static char *test_18_ston()
 #endif
 }
 
+/* A side that cancels must become exactly zero.
+     min  x0 + x1 + x2 + x3 - x4
+     s.t. 3 x0 + x1 + x2            = 0.3
+                      x2 + x3 +   x4 >= -0.5
+                      x2 + x3 + 2 x4 <= 2
+          x0 <= 0.1, x1 >= 0, -1 <= x2 <= 0, 0 <= x3, x4 <= 1
+   Eliminating x0 gives x1 + x2 >= 0.3 - 0.1 * 3, and 0.1 * 3 is not 0.3 in
+   floating point. With a side of exactly zero the lower bound of x1 is
+   implied by the row (x2 <= 0), so x1 and the row are eliminated too. */
+static char *test_19_ston_side_cancels()
+{
+    double Ax[] = {3, 1, 1, 1, 1, 1, 1, 1, 2};
+    int Ai[] = {0, 1, 2, 2, 3, 4, 2, 3, 4};
+    int Ap[] = {0, 3, 6, 9};
+    int nnz = 9;
+    int n_rows = 3;
+    int n_cols = 5;
+
+    double lhs[] = {0.3, -0.5, -INF};
+    double rhs[] = {0.3, INF, 2};
+    double lbs[] = {-INF, 0, -1, 0, 0};
+    double ubs[] = {0.1, INF, 0, 1, 1};
+    double c[] = {1, 1, 1, 1, -1};
+
+    Settings *stgs = default_settings();
+    Presolver *presolver =
+        new_presolver(Ax, Ai, Ap, n_rows, n_cols, nnz, lhs, rhs, lbs, ubs, c, stgs);
+
+    Problem *prob = presolver->prob;
+    Constraints *constraints = prob->constraints;
+    remove_ston_cols(prob);
+    problem_clean(prob);
+
+    mu_assert("error rows", constraints->m == 2);
+    mu_assert("error cols", constraints->n == 3);
+    mu_assert("error nnz", constraints->A->nnz == 6);
+
+    PS_FREE(stgs);
+    DEBUG(run_debugger(constraints, false));
+    free_presolver(presolver);
+
+    return 0;
+}
+
 static const char *all_tests_ston()
 {
     mu_run_test(test_01_ston, counter_ston); // (✓)
@@ -1337,6 +1381,7 @@ static const char *all_tests_ston()
     mu_run_test(test_16_ston, counter_ston); // (✓)
     mu_run_test(test_17_ston, counter_ston); // (✓)
     mu_run_test(test_18_ston, counter_ston);
+    mu_run_test(test_19_ston_side_cancels, counter_ston);
     return 0;
 }
 
