@@ -1286,6 +1286,115 @@ static char *test_fix_col_inf_same_pass_finite_fix()
     return 0;
 }
 
+/*  Dual fix to -inf of a column that is also in a free row.
+    min. [0  1] x
+    s.t. -inf <= [-1  1] x <= inf
+                 [ 1  1] x <= 10
+    x1 free, x2 in [3, 5]
+    The free row puts no lock on x1, so the dual fix puts x1 at -inf. The
+    free row has no finite side to compute x1 from: postsolve must use the
+    second row only, which gives x = (7, 3). */
+static char *test_fix_col_inf_free_row()
+{
+    double Ax[] = {-1, 1, 1, 1};
+    int Ai[] = {0, 1, 0, 1};
+    int Ap[] = {0, 2, 4};
+    int nnz = 4;
+    int n_rows = 2;
+    int n_cols = 2;
+
+    double lhs[] = {-INF, -INF};
+    double rhs[] = {INF, 10};
+    double lbs[] = {-INF, 3};
+    double ubs[] = {INF, 5};
+    double c[] = {0, 1};
+    ProblemData orig =
+        problem_from_csr(Ax, Ai, Ap, n_rows, n_cols, nnz, lhs, rhs, lbs, ubs, c);
+
+    Settings *stgs = default_settings();
+    set_settings_false(stgs);
+    stgs->dual_fix = true;
+    Presolver *presolver =
+        new_presolver(Ax, Ai, Ap, n_rows, n_cols, nnz, lhs, rhs, lbs, ubs, c, stgs);
+
+    run_presolver(presolver);
+    ProblemData *red = presolver->reduced_prob;
+    mu_assert("expected everything removed", red->m == 0 && red->n == 0);
+
+    double x[1] = {0};
+    double y[1] = {0};
+    double z[1] = {0};
+    postsolve(presolver, x, y, z);
+
+    double correct_x[] = {7, 3};
+    double correct_y[] = {0, 0};
+    double correct_z[] = {0, 1};
+    mu_assert("fix col inf with a free row postsolve error",
+              is_solution_correct(presolver->sol->x, correct_x, presolver->sol->y,
+                                  correct_y, presolver->sol->z, correct_z, n_rows,
+                                  n_cols, POSTSOLVE_TOL_FEAS));
+    mu_assert("postsolved point is not optimal",
+              is_kkt_point(&orig, presolver->sol->x, presolver->sol->y,
+                           presolver->sol->z, POSTSOLVE_TOL_FEAS));
+
+    PS_FREE(stgs);
+    free_presolver(presolver);
+    return 0;
+}
+
+/*  Dual fix to -inf of a free column whose only row is a free row.
+    min. [0  1] x
+    s.t. -inf <= [1  1] x <= inf
+    x1 free, x2 in [3, 5]
+    Postsolve has no row and no bound to compute x1 from and sets it to 0. */
+static char *test_fix_col_inf_only_free_row()
+{
+    double Ax[] = {1, 1};
+    int Ai[] = {0, 1};
+    int Ap[] = {0, 2};
+    int nnz = 2;
+    int n_rows = 1;
+    int n_cols = 2;
+
+    double lhs[] = {-INF};
+    double rhs[] = {INF};
+    double lbs[] = {-INF, 3};
+    double ubs[] = {INF, 5};
+    double c[] = {0, 1};
+    ProblemData orig =
+        problem_from_csr(Ax, Ai, Ap, n_rows, n_cols, nnz, lhs, rhs, lbs, ubs, c);
+
+    Settings *stgs = default_settings();
+    set_settings_false(stgs);
+    stgs->dual_fix = true;
+    Presolver *presolver =
+        new_presolver(Ax, Ai, Ap, n_rows, n_cols, nnz, lhs, rhs, lbs, ubs, c, stgs);
+
+    run_presolver(presolver);
+    ProblemData *red = presolver->reduced_prob;
+    mu_assert("expected everything removed", red->m == 0 && red->n == 0);
+
+    double x[1] = {0};
+    double y[1] = {0};
+    double z[1] = {0};
+    postsolve(presolver, x, y, z);
+
+    double correct_x[] = {0, 3};
+    double correct_y[] = {0};
+    double correct_z[] = {0, 1};
+    mu_assert("fix col inf with only a free row postsolve error",
+              is_solution_correct(presolver->sol->x, correct_x, presolver->sol->y,
+                                  correct_y, presolver->sol->z, correct_z, n_rows,
+                                  n_cols, POSTSOLVE_TOL_FEAS));
+    mu_assert("postsolved point is not optimal",
+              is_kkt_point(&orig, presolver->sol->x, presolver->sol->y,
+                           presolver->sol->z, POSTSOLVE_TOL_FEAS));
+
+    PS_FREE(stgs);
+    free_presolver(presolver);
+    return 0;
+}
+
 /*  Dual fix with two columns to -inf in a shared row, in the same pass as
     finite fixes, one of them to zero.
     min. [0  0  1  1  -1] x
@@ -1869,6 +1978,8 @@ static const char *all_tests_postsolve()
     mu_run_test(test_fix_col_inf, counter_postsolve);
     mu_run_test(test_fix_col_inf_same_pass_finite_fix, counter_postsolve);
     mu_run_test(test_fix_col_inf_same_pass_two_inf, counter_postsolve);
+    mu_run_test(test_fix_col_inf_free_row, counter_postsolve);
+    mu_run_test(test_fix_col_inf_only_free_row, counter_postsolve);
     mu_run_test(test_parallel_col_dual_identity, counter_postsolve);
     mu_run_test(test_parallel_col_kept_bound, counter_postsolve);
     mu_run_test(test_ston_row_bound_dual_approximate_solution, counter_postsolve);
