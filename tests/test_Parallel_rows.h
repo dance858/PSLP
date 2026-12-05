@@ -1617,6 +1617,35 @@ static char *test_27_parallel_rows_equality_once()
     return check_rows_merge_to_equality(3, lhs, rhs, 6.5e-7);
 }
 
+/* Negative normalized coefficients must enter the hash. Rows 0 and 1 differ
+   only in a negative coefficient and must not collide; row 2 is parallel to
+   row 0 and must get the same hash.
+    A_in = [ 1,   -1]
+           [ 1, -0.5]
+           [-2,    2]
+ */
+static char *test_28_parallel_rows_hash_negative_coeffs()
+{
+    double Ax[] = {1, -1, 1, -0.5, -2, 2};
+    int Ai[] = {0, 1, 0, 1, 0, 1};
+    int Ap[] = {0, 2, 4, 6};
+    int nnz = 6;
+    int n_rows = 3;
+    int n_cols = 2;
+
+    Matrix *A = matrix_new(Ax, Ai, Ap, n_rows, n_cols, nnz);
+    RowTag row_tags[] = {R_TAG_NONE, R_TAG_NONE, R_TAG_NONE};
+    int sparsity_IDs[3];
+    int coeff_hashes[3];
+    compute_supp_and_coeff_hash(A, row_tags, sparsity_IDs, coeff_hashes,
+                                R_TAG_INACTIVE);
+
+    mu_assert("error", coeff_hashes[0] != coeff_hashes[1]);
+    mu_assert("error", coeff_hashes[0] == coeff_hashes[2]);
+    free_matrix(A);
+    return 0;
+}
+
 static const char *all_tests_parallel_rows()
 {
     mu_run_test(test_1_parallel_rows, counter_parallel_rows);
@@ -1648,6 +1677,7 @@ static const char *all_tests_parallel_rows()
     mu_run_test(test_25_parallel_rows_sides_cross_swapped, counter_parallel_rows);
     mu_run_test(test_26_parallel_rows_both_sides_within_tol, counter_parallel_rows);
     mu_run_test(test_27_parallel_rows_equality_once, counter_parallel_rows);
+    mu_run_test(test_28_parallel_rows_hash_negative_coeffs, counter_parallel_rows);
 
     return 0;
 }
