@@ -786,27 +786,6 @@ static inline double value_between_bounds(Bound bound)
     return 0.5 * (bound.lb + bound.ub);
 }
 
-void remove_free_rows(Constraints *constraints)
-{
-    RowTag *row_tags = constraints->row_tags;
-    const int *row_sizes = constraints->state->row_sizes;
-    iVec *rows_to_delete = constraints->state->rows_to_delete;
-    PostsolveInfo *postsolve_info = constraints->state->postsolve_info;
-
-    for (size_t i = 0; i < constraints->m; ++i)
-    {
-        // an empty row is left to remove_empty_rows
-        if (row_sizes[i] > 0 && HAS_TAG(row_tags[i], R_TAG_LHS_INF) &&
-            HAS_TAG(row_tags[i], R_TAG_RHS_INF))
-        {
-            set_row_to_inactive((int) i, row_tags + i, rows_to_delete,
-                                postsolve_info, 0.0);
-        }
-    }
-
-    delete_inactive_rows(constraints);
-}
-
 PresolveStatus remove_variables_with_close_bounds(Problem *prob)
 {
     Constraints *constraints = prob->constraints;

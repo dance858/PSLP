@@ -176,7 +176,6 @@
 #define remove_empty_cols pslp_remove_empty_cols
 #define remove_empty_rows pslp_remove_empty_rows
 #define remove_extra_space pslp_remove_extra_space
-#define remove_free_rows pslp_remove_free_rows
 #define remove_finite_lb_from_activities pslp_remove_finite_lb_from_activities
 #define remove_finite_ub_from_activities pslp_remove_finite_ub_from_activities
 #define remove_parallel_cols pslp_remove_parallel_cols

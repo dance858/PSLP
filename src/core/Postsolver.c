@@ -188,6 +188,12 @@ static void retrieve_fix_col_inf(Solution *sol, const FixedColInfRecord *r)
         FixedColInfRow row = fixed_col_inf_row(r, &pos);
         side = row.side;
 
+        // a row with two infinite sides gives no value for the column
+        if (IS_ABS_INF(side))
+        {
+            continue;
+        }
+
         for (j = 0; j < row.len; ++j)
         {
             if (row.cols[j] == col)
@@ -218,7 +224,12 @@ static void retrieve_fix_col_inf(Solution *sol, const FixedColInfRecord *r)
         }
     }
 
-    assert(!IS_ABS_INF(extreme_val));
+    // no finite bound and no row with a finite side: any value is feasible
+    if (IS_ABS_INF(extreme_val))
+    {
+        extreme_val = 0.0;
+    }
+
     sol->x[col] = extreme_val;
     sol->z[col] = 0.0;
 }
@@ -673,8 +684,6 @@ void save_retrieval_fixed_col_inf(PostsolveInfo *info, int col, int pos_inf,
         iVec_append_array(info->indices, A->i + A->p[row].start,
                           (size_t) row_sizes[row]);
 
-        assert(!(HAS_TAG(row_tags[row], R_TAG_LHS_INF) &&
-                 HAS_TAG(row_tags[row], R_TAG_RHS_INF)));
         assert(HAS_TAG(row_tags[row], (R_TAG_LHS_INF | R_TAG_RHS_INF)));
     }
 
