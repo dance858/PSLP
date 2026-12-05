@@ -111,6 +111,12 @@ PresolveStatus check_activities(struct Problem *prob);
 */
 PresolveStatus remove_empty_cols(struct Problem *prob);
 
+/* Removes every non-empty row with two infinite sides. Run once, on the input
+   rows, before the first explorer: such a row puts no lock on its columns, so
+   the dual fix could put one of them at infinity, and the row has no finite
+   side to recover the column's value from in postsolve. */
+void remove_free_rows(struct Constraints *constraints);
+
 /* Fixes every column whose bounds are equal, or within FEAS_TOL when
    is_fixing_negligible holds. Run once, on the input bounds. */
 PresolveStatus remove_variables_with_close_bounds(struct Problem *prob);

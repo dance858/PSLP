@@ -974,8 +974,9 @@ PresolveStatus run_presolver(Presolver *presolver)
         print_start_message(stats);
     }
 
-    // initial check for variables with closed bounds
+    // initial removal of free rows and check for variables with closed bounds
     nnz_before_reduction = A->nnz;
+    remove_free_rows(prob->constraints);
     status = remove_variables_with_close_bounds(prob);
     stats->nnz_removed_trivial += nnz_before_reduction - A->nnz;
     terminate = (status != UNCHANGED);
