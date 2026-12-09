@@ -49,7 +49,7 @@ static inline void dton_log_push(DtonWorkspace *dton_work, int target_index, int
         return;
     }
     DtonTarget *target = dton_work->targets.list + target_index;
-    int pos = target->log_end++;
+    int64_t pos = target->log_end++;
     assert(pos < dton_work->log.cap);
     dton_work->log.row[pos] = row;
     dton_work->log.val[pos] = val;
@@ -67,7 +67,8 @@ static bool dton_merge_pays_off(const DtonWorkspace *dton_work, double affected_
     /* rebuild when the tail of AT has grown large */
     if (dton_work->AT_slots_valid)
     {
-        int tail_len = dton_work->AT_slots.tail_next - dton_work->AT_slots.tail_base;
+        int64_t tail_len =
+            dton_work->AT_slots.tail_next - dton_work->AT_slots.tail_base;
         rebuild = rebuild || (size_t) tail_len > 2 * nnz;
     }
 
@@ -77,8 +78,9 @@ static bool dton_merge_pays_off(const DtonWorkspace *dton_work, double affected_
 /* Gives each changed surviving column its segment of the change log. On entry
    its log_end holds the number of tuples the segment must have room for. False
    if the log cannot be grown. */
-static bool dton_log_layout(DtonWorkspace *dton_work, int log_len)
+static bool dton_log_layout(DtonWorkspace *dton_work, int64_t log_len)
 {
+    if ((uint64_t) log_len > SIZE_MAX / sizeof(double)) return false;
     DtonLog *change_log = &dton_work->log;
     if (log_len > change_log->cap)
     {
@@ -90,11 +92,11 @@ static bool dton_log_layout(DtonWorkspace *dton_work, int log_len)
         change_log->cap = log_len;
     }
 
-    int log_start = 0;
+    int64_t log_start = 0;
     for (int ii = 0; ii < dton_work->targets.n_targets; ++ii)
     {
         DtonTarget *target = dton_work->targets.list + ii;
-        int room = target->log_end;
+        int64_t room = target->log_end;
         target->log_start = log_start;
         target->log_end = log_start;
         log_start += room;
@@ -110,7 +112,7 @@ static void dton_sweep_row_finish(Problem *prob, int row, int old_len, int new_l
     Constraints *constraints = prob->constraints;
     Matrix *A = constraints->A;
     RowTag *row_tags = constraints->row_tags;
-    int start = A->p[row].start;
+    int64_t start = A->p[row].start;
 
     assert(new_len <= old_len);
     A->p[row].end = start + new_len;
@@ -181,7 +183,7 @@ double dton_accumulate_row(DtonWorkspace *dton_work, const Matrix *A, int row)
 
     /* substitute any eliminated column with its survivor */
     sparse_accumulator_clear(acc);
-    for (int ii = A->p[row].start; ii < A->p[row].end; ++ii)
+    for (int64_t ii = A->p[row].start; ii < A->p[row].end; ++ii)
     {
         int col = A->i[ii];
         double coeff = A->x[ii];
@@ -209,8 +211,8 @@ static void dton_sweep_row(Problem *prob, DtonWorkspace *dton_work, int row,
 {
     Constraints *constraints = prob->constraints;
     Matrix *A = constraints->A;
-    int start = A->p[row].start;
-    int old_len = A->p[row].end - start;
+    int64_t start = A->p[row].start;
+    int old_len = row_range_length(A->p[row]);
     SparseAccumulator *acc = &dton_work->acc;
 
     double side_shift = dton_accumulate_row(dton_work, A, row);
@@ -219,7 +221,7 @@ static void dton_sweep_row(Problem *prob, DtonWorkspace *dton_work, int row,
     sort_ints(acc->touched, (size_t) acc->n_touched, dton_work->sort_aux);
 
     /* write the nonzeros of the modified row back to A and log modified entries */
-    int write_pos = start;
+    int64_t write_pos = start;
     for (int ii = 0; ii < acc->n_touched; ++ii)
     {
         int col = acc->touched[ii];
@@ -240,7 +242,7 @@ static void dton_sweep_row(Problem *prob, DtonWorkspace *dton_work, int row,
                           keep ? val : 0.0);
         }
     }
-    int new_len = write_pos - start;
+    int new_len = row_range_length((RowRange){start, write_pos});
 
     dton_sweep_row_finish(prob, row, old_len, new_len, side_shift, deferred,
                           n_deferred);
@@ -258,7 +260,7 @@ static void dton_collect_targets(Problem *prob, DtonWorkspace *dton_work)
     /* Collect the columns that eliminated columns are mapped onto (the only
        surviving columns that change this round). */
     double affected_nnz = 0.0;
-    int log_len = 0;
+    int64_t log_len = 0;
     targets->n_targets = 0;
     for (int idx = 0; idx < substs->n_recs; ++idx)
     {
@@ -318,7 +320,7 @@ void dton_apply(Problem *prob, DtonWorkspace *dton_work, int *deferred,
     for (int idx = 0; idx < substs->n_recs; ++idx)
     {
         int k = substs->recs[idx].k;
-        for (int jj = AT->p[k].start; jj < AT->p[k].end; ++jj)
+        for (int64_t jj = AT->p[k].start; jj < AT->p[k].end; ++jj)
         {
             int row = AT->i[jj];
             dton_work->claimed_in_row[row] = 0;
@@ -406,11 +408,12 @@ static bool dton_merge_into_AT(Problem *prob, DtonWorkspace *dton_work)
     for (int ii = 0; ii < dton_work->targets.n_targets; ++ii)
     {
         const DtonTarget *target = dton_work->targets.list + ii;
-        if (!matrix_update_row(AT, &dton_work->AT_slots, target->col,
+        int64_t count = target->log_end - target->log_start;
+        if (count > INT_MAX ||
+            !matrix_update_row(AT, &dton_work->AT_slots, target->col,
                                change_log->row + target->log_start,
-                               change_log->val + target->log_start,
-                               target->log_end - target->log_start, row_tags,
-                               R_TAG_INACTIVE))
+                               change_log->val + target->log_start, (int) count,
+                               row_tags, R_TAG_INACTIVE))
         {
             /* if the merge fails for one column (ie., one row of AT), we must
                rebuild AT from scratch */
@@ -437,7 +440,7 @@ static void dton_update_changed_cols(Problem *prob, DtonWorkspace *dton_work)
         assert(!HAS_TAG(constraints->col_tags[col], C_TAG_INACTIVE));
 
         int old_size = col_sizes[col];
-        int new_size = AT->p[col].end - AT->p[col].start;
+        int new_size = row_range_length(AT->p[col]);
         col_sizes[col] = new_size;
         assert(old_size > 0);
 

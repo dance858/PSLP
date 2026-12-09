@@ -27,6 +27,7 @@
 #include "Problem.h"
 #include "State.h"
 #include "glbopts.h"
+#include <inttypes.h>
 #include <stdio.h>
 
 #ifdef __has_include
@@ -398,7 +399,7 @@ void verify_row_tags(const Constraints *constraints)
 static void verify_CSR_matrix(const Matrix *A, bool compressed)
 {
     size_t i, nnz;
-    int j;
+    int64_t j;
 
     PSLP_ASSERT(A->n_alloc >= A->nnz);
 
@@ -431,7 +432,7 @@ static void verify_CSR_matrix(const Matrix *A, bool compressed)
             PSLP_ASSERT(A->x[j] != 0);
         }
 
-        nnz += (size_t) (A->p[i].end - A->p[i].start);
+        nnz += (size_t) row_range_length(A->p[i]);
     }
 
     PSLP_ASSERT(nnz == A->nnz);
@@ -455,7 +456,7 @@ bool verify_A_and_AT_consistency(const Matrix *A, const Matrix *AT)
     PSLP_ASSERT(real_AT->nnz == AT->nnz);
 
     size_t i;
-    int j, k, start_AT, end_AT, start_real_AT, end_real_AT;
+    int64_t j, k, start_AT, end_AT, start_real_AT, end_real_AT;
 
     // check that values are consistent
     for (i = 0; i < AT->m; ++i)
@@ -486,7 +487,7 @@ bool verify_A_and_AT_consistency(const Matrix *A, const Matrix *AT)
 
 static void verify_no_inactive_cols(const Matrix *A, ColTag *col_tags)
 {
-    int start, end, j;
+    int64_t start, end, j;
     size_t i;
     for (i = 0; i < A->m; ++i)
     {
@@ -530,7 +531,7 @@ void verify_P(const Problem *prob, bool compressed)
     const ColTag *col_tags = constraints->col_tags;
     const int *P_row_sizes = constraints->state->P_row_sizes;
     size_t k;
-    int j;
+    int64_t j;
 
     if (P == NULL)
     {
@@ -551,7 +552,7 @@ void verify_P(const Problem *prob, bool compressed)
             continue;
         }
 
-        PSLP_ASSERT(P_row_sizes[k] == P->p[k].end - P->p[k].start);
+        PSLP_ASSERT(P_row_sizes[k] == row_range_length(P->p[k]));
         for (j = P->p[k].start; j < P->p[k].end; ++j)
         {
             PSLP_ASSERT(!HAS_TAG(col_tags[P->i[j]], C_TAG_INACTIVE));
@@ -562,7 +563,8 @@ void verify_P(const Problem *prob, bool compressed)
 void verify_locks(const Matrix *AT, const Lock *locks, const ColTag *col_tags,
                   const RowTag *row_tags)
 {
-    int up, down, i, row;
+    int up, down, row;
+    int64_t i;
     size_t n_cols, col;
     n_cols = AT->m;
     double Aik;
@@ -666,7 +668,7 @@ void verify_row_and_col_sizes(const Constraints *constraints)
         }
         else
         {
-            PSLP_ASSERT(row_sizes[i] == A->p[i].end - A->p[i].start);
+            PSLP_ASSERT(row_sizes[i] == row_range_length(A->p[i]));
         }
 
         if (row_sizes[i] == SIZE_INACTIVE_ROW)
@@ -688,14 +690,14 @@ void verify_row_and_col_sizes(const Constraints *constraints)
             PSLP_ASSERT(col_sizes[i] == SIZE_INACTIVE_COL);
             if (AT->p[i].start != AT->p[i].end)
             {
-                printf("AT->p[%d].start = %d\n", i, AT->p[i].start);
-                printf("AT->p[%d].end = %d\n", i, AT->p[i].end);
+                printf("AT->p[%d].start = %" PRId64 "\n", i, AT->p[i].start);
+                printf("AT->p[%d].end = %" PRId64 "\n", i, AT->p[i].end);
             }
             PSLP_ASSERT(AT->p[i].start == AT->p[i].end);
         }
         else
         {
-            PSLP_ASSERT(col_sizes[i] == AT->p[i].end - AT->p[i].start);
+            PSLP_ASSERT(col_sizes[i] == row_range_length(AT->p[i]));
         }
 
         if (col_sizes[i] == SIZE_INACTIVE_COL)
@@ -845,8 +847,7 @@ void verify_activities(const Constraints *constraints)
     {
         verify_activity(constraints->col_tags, constraints->bounds, activities[i],
                         row_tags[i], cols + row_ranges[i].start,
-                        vals + row_ranges[i].start,
-                        row_ranges[i].end - row_ranges[i].start);
+                        vals + row_ranges[i].start, row_range_length(row_ranges[i]));
     }
 }
 
@@ -854,7 +855,7 @@ void ASSERT_NO_ACTIVE_STON_ROWS(const Matrix *A, const RowTag *row_tags)
 {
     for (int i = 0; i < A->m; ++i)
     {
-        PSLP_ASSERT(A->p[i].end - A->p[i].start != 1 ||
+        PSLP_ASSERT(row_range_length(A->p[i]) != 1 ||
                     HAS_TAG(row_tags[i], (R_TAG_INACTIVE | R_TAG_CONE)));
     }
 }
@@ -873,7 +874,7 @@ void print_matrix(const Matrix *A)
 {
     for (int i = 0; i < A->m; i++)
     {
-        int k = A->p[i].start;
+        int64_t k = A->p[i].start;
 
         for (int j = 0; j < A->n; j++)
         {

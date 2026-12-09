@@ -180,7 +180,7 @@ bool dton_claim(Problem *prob, DtonWorkspace *dton_work, int *deferred,
             continue;
         }
 
-        assert(row_sizes[i] == 2 && A->p[i].end - A->p[i].start == 2 &&
+        assert(row_sizes[i] == 2 && row_range_length(A->p[i]) == 2 &&
                constraints->lhs[i] == rhs[i] && !IS_ABS_INF(rhs[i]) &&
                HAS_TAG(constraints->row_tags[i], R_TAG_EQ) &&
                !HAS_TAG(constraints->row_tags[i], R_TAG_INACTIVE));
@@ -402,7 +402,7 @@ PresolveStatus dton_record(Problem *prob, DtonWorkspace *dton_work)
 
         const int *rows = AT->i + AT->p[k].start;
         const double *col_vals = AT->x + AT->p[k].start;
-        int len = AT->p[k].end - AT->p[k].start;
+        int len = row_range_length(AT->p[k]);
 
 #ifndef NDEBUG
         /* Every row of the pre-round column is active. */

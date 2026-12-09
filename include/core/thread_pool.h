@@ -19,6 +19,7 @@
 #ifndef THREAD_POOL_H
 #define THREAD_POOL_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 /* 1 if the pool can have worker threads (pthreads), 0 on Windows. */
@@ -65,10 +66,22 @@ int thread_pool_chunk_count(int n_threads, int n_items, int items_per_chunk);
 /* bounds[0..n_chunks] split [0, n_items) into even parts. */
 void thread_pool_chunk_bounds(int n_items, int n_chunks, int *bounds);
 
+/* Offset width is selected only while reading caller-owned CSR. */
+typedef struct
+{
+    const int *narrow;
+    const int64_t *wide;
+} CsrOffsets;
+
+static inline int64_t csr_offset(CsrOffsets offsets, size_t row)
+{
+    return offsets.wide ? offsets.wide[row] : offsets.narrow[row];
+}
+
 /* bounds[0..n_chunks] split [0, n_items) so that the non-decreasing prefix
    (n_items + 1 entries) grows evenly from chunk to chunk. */
-void thread_pool_chunk_bounds_by_prefix(const int *prefix, int n_items, int n_chunks,
-                                        int *bounds);
+void thread_pool_chunk_bounds_by_prefix(CsrOffsets offsets, int n_items,
+                                        int n_chunks, int *bounds);
 
 /* Turns per-chunk bucket counts, counts[chunk * n_buckets + bucket], into the
    write positions of a scatter and writes the bucket offsets (n_buckets + 1

@@ -43,8 +43,11 @@ Work *new_work(size_t n_rows, size_t n_cols, bool dton_eq)
     work->int_vec = iVec_new(INT_VEC_INITIALIZATION);
     work->radix_aux = (int *) ps_calloc(MAX(n_rows, n_cols), sizeof(int));
     work->mappings = (Mapping *) ps_malloc(1, sizeof(Mapping));
-    work->mappings->cols = (int *) ps_malloc(n_cols, sizeof(int));
-    work->mappings->rows = (int *) ps_malloc(n_rows, sizeof(int));
+    if (work->mappings)
+    {
+        work->mappings->cols = (int *) ps_malloc(n_cols, sizeof(int));
+        work->mappings->rows = (int *) ps_malloc(n_rows, sizeof(int));
+    }
     work->fold_maps = NULL;
     work->folded_sol = NULL;
     work->row_differencing = NULL;
@@ -88,9 +91,12 @@ void free_work(Work *work)
     }
 
     free_work_scratch(work);
-    PS_FREE(work->mappings->cols);
-    PS_FREE(work->mappings->rows);
-    PS_FREE(work->mappings);
+    if (work->mappings)
+    {
+        PS_FREE(work->mappings->cols);
+        PS_FREE(work->mappings->rows);
+        PS_FREE(work->mappings);
+    }
     fold_maps_free(work->fold_maps);
     free_solution(work->folded_sol);
     row_differencing_free(work->row_differencing);

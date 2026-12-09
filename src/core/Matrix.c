@@ -28,6 +28,7 @@
 #include "string.h"
 #include "thread_pool.h"
 #include <assert.h>
+#include <inttypes.h>
 #include <limits.h>
 
 /* forward declaration */
@@ -69,7 +70,7 @@ typedef struct
 {
     const double *Ax;
     const int *Ai;
-    const int *Ap;
+    CsrOffsets offsets;
     Matrix *A;
     size_t n_zeros[MATRIX_NEW_MAX_CHUNKS];
     int row_bounds[MATRIX_NEW_MAX_CHUNKS + 1];
@@ -79,36 +80,40 @@ static void matrix_new_chunk(void *context, int chunk, int thread)
 {
     (void) thread;
     MatrixNewArgs *args = (MatrixNewArgs *) context;
-    const int *Ap = args->Ap;
+    CsrOffsets offsets = args->offsets;
     Matrix *A = args->A;
     int first = args->row_bounds[chunk];
     int last = args->row_bounds[chunk + 1];
-    size_t len = (size_t) (Ap[last] - Ap[first]);
-    memcpy(A->x + Ap[first], args->Ax + Ap[first], len * sizeof(double));
-    memcpy(A->i + Ap[first], args->Ai + Ap[first], len * sizeof(int));
+    int64_t begin = csr_offset(offsets, (size_t) first);
+    size_t len = (size_t) (csr_offset(offsets, (size_t) last) - begin);
+    if (len > 0)
+    {
+        memcpy(A->x + begin, args->Ax + begin, len * sizeof(double));
+        memcpy(A->i + begin, args->Ai + begin, len * sizeof(int));
+    }
     for (int row = first; row < last; ++row)
     {
-        A->p[row].start = Ap[row];
-        A->p[row].end = Ap[row + 1];
+        A->p[row].start = csr_offset(offsets, (size_t) row);
+        A->p[row].end = csr_offset(offsets, (size_t) row + 1);
     }
     args->n_zeros[chunk] = remove_explicit_zeros(A, first, last);
 }
 
-Matrix *matrix_new_parallel(const double *Ax, const int *Ai, const int *Ap,
+Matrix *matrix_new_parallel(const double *Ax, const int *Ai, CsrOffsets offsets,
                             size_t n_rows, size_t n_cols, size_t nnz,
                             ThreadPool *pool)
 {
     Matrix *A = matrix_alloc(n_rows, n_cols, nnz);
     RETURN_PTR_IF_NULL(A, NULL);
-    MatrixNewArgs args = {Ax, Ai, Ap, A, {0}, {0}};
-    int n_chunks = thread_pool_chunk_count(thread_pool_n_threads(pool), (int) nnz,
-                                           MATRIX_NEW_NNZ_PER_CHUNK);
-    if (n_chunks > MATRIX_NEW_MAX_CHUNKS) n_chunks = MATRIX_NEW_MAX_CHUNKS;
-    if ((size_t) n_chunks > n_rows) n_chunks = n_rows > 0 ? (int) n_rows : 1;
-    thread_pool_chunk_bounds_by_prefix(Ap, (int) n_rows, n_chunks, args.row_bounds);
+    MatrixNewArgs args = {Ax, Ai, offsets, A, {0}, {0}};
+    size_t chunks = nnz / MATRIX_NEW_NNZ_PER_CHUNK + 1;
+    chunks = MIN(chunks, (size_t) (8 * thread_pool_n_threads(pool)));
+    chunks = MIN(chunks, MAX(n_rows, 1));
+    int n_chunks = (int) chunks;
+    thread_pool_chunk_bounds_by_prefix(offsets, (int) n_rows, n_chunks,
+                                       args.row_bounds);
     thread_pool_run(pool, matrix_new_chunk, &args, n_chunks);
-    A->p[n_rows].start = Ap[n_rows];
-    A->p[n_rows].end = Ap[n_rows];
+    A->p[n_rows].start = A->p[n_rows].end = csr_offset(offsets, n_rows);
     for (int chunk = 0; chunk < n_chunks; ++chunk)
     {
         A->nnz -= args.n_zeros[chunk];
@@ -119,6 +124,12 @@ Matrix *matrix_new_parallel(const double *Ax, const int *Ai, const int *Ap,
 // needed for the transpose function
 Matrix *matrix_alloc(size_t n_rows, size_t n_cols, size_t nnz)
 {
+    if (nnz > SIZE_MAX / sizeof(double) || nnz > (uint64_t) INT64_MAX ||
+        n_rows > (size_t) INT_MAX || n_cols > (size_t) INT_MAX ||
+        n_rows >= SIZE_MAX / sizeof(RowRange))
+    {
+        return NULL;
+    }
     Matrix *A = (Matrix *) ps_malloc(1, sizeof(Matrix));
     RETURN_PTR_IF_NULL(A, NULL);
 
@@ -174,7 +185,8 @@ void matrix_add_to_diagonal(Matrix *M, int k, double v)
 
 bool matrix_is_symmetric(const Matrix *A)
 {
-    int j, k, l, rel;
+    int k, l, rel;
+    int64_t j;
 
     if (A->m != A->n)
     {
@@ -192,7 +204,7 @@ bool matrix_is_symmetric(const Matrix *A)
                 continue;
             }
 
-            rel = sorted_find(A->i + A->p[l].start, A->p[l].end - A->p[l].start, k);
+            rel = sorted_find(A->i + A->p[l].start, row_range_length(A->p[l]), k);
             if (rel == -1 || A->x[A->p[l].start + rel] != A->x[j])
             {
                 return false;
@@ -236,7 +248,8 @@ bool matrix_valid_csr_input(const int *Ai, const int *Ap, size_t n_rows,
    on different threads. */
 static size_t remove_explicit_zeros(Matrix *A, int first, int last)
 {
-    int i, j, shift;
+    int i, shift;
+    int64_t j;
     size_t n_zeros = 0;
     for (i = first; i < last; ++i)
     {
@@ -261,7 +274,7 @@ static size_t remove_explicit_zeros(Matrix *A, int first, int last)
 
 Matrix *transpose(const Matrix *A, int *work_n_cols, size_t tail)
 {
-    if (A->nnz + tail > (size_t) INT_MAX)
+    if (tail > SIZE_MAX - A->nnz)
     {
         return NULL;
     }
@@ -283,7 +296,8 @@ void transpose_into(const Matrix *A, Matrix *AT, int *work_n_cols, ThreadPool *p
         return;
     }
 
-    int i, j, start;
+    int i;
+    int64_t j, start;
     int *count = work_n_cols;
     memset(count, 0, A->n * sizeof(int));
 
@@ -304,22 +318,21 @@ void transpose_into(const Matrix *A, Matrix *AT, int *work_n_cols, ThreadPool *p
     for (i = 0; i < A->n; ++i)
     {
         start = AT->p[i].start;
-        AT->p[i].end = start + count[i];
-        AT->p[i + 1].start = AT->p[i].end;
-        count[i] = start;
+        AT->p[i].end = start;
+        AT->p[i + 1].start = start + count[i];
     }
     AT->p[A->n].end = AT->p[A->n].start; // == nnz: the tail arena begins here
 
     // ------------------------------------------------------------------
-    //  fill transposed matrix (this is a bottleneck)
+    //  fill transposed matrix, advancing each row end to its final value
     // ------------------------------------------------------------------
     for (i = 0; i < A->m; ++i)
     {
         for (j = A->p[i].start; j < A->p[i].end; j++)
         {
-            AT->x[count[A->i[j]]] = A->x[j];
-            AT->i[count[A->i[j]]] = i;
-            count[A->i[j]]++;
+            int64_t pos = AT->p[A->i[j]].end++;
+            AT->x[pos] = A->x[j];
+            AT->i[pos] = i;
         }
     }
 }
@@ -333,8 +346,8 @@ typedef struct
     Matrix *AT;
     int *count;
     const int
-        *col_bounds;  /* chunk c owns columns [col_bounds[c], col_bounds[c+1]) */
-    int *chunk_start; /* entries in the columns before those of chunk c */
+        *col_bounds;      /* chunk c owns columns [col_bounds[c], col_bounds[c+1]) */
+    int64_t *chunk_start; /* entries in the columns before those of chunk c */
 } TransposeArgs;
 
 /* counts the entries of the columns of one chunk */
@@ -347,13 +360,13 @@ static void transpose_count_chunk(void *context, int chunk, int thread)
     const unsigned lo = (unsigned) args->col_bounds[chunk];
     const unsigned width = (unsigned) args->col_bounds[chunk + 1] - lo;
     const int *cols = A->i;
-    int total = 0;
+    int64_t total = 0;
 
     memset(count + lo, 0, width * sizeof(int));
     for (size_t i = 0; i < A->m; ++i)
     {
-        const int end = A->p[i].end;
-        for (int j = A->p[i].start; j < end; ++j)
+        const int64_t end = A->p[i].end;
+        for (int64_t j = A->p[i].start; j < end; ++j)
         {
             if ((unsigned) cols[j] - lo < width)
             {
@@ -366,22 +379,20 @@ static void transpose_count_chunk(void *context, int chunk, int thread)
 }
 
 /* row pointers of AT for the columns of one chunk, from their counts and the
-   position of the chunk's first entry; the count of a column becomes its
-   start */
+   position of the chunk's first entry. Its end is advanced during fill. */
 static void transpose_pointers_chunk(void *context, int chunk, int thread)
 {
     (void) thread;
     const TransposeArgs *args = (const TransposeArgs *) context;
     RowRange *p = args->AT->p;
     int *count = args->count;
-    int start = args->chunk_start[chunk];
+    int64_t start = args->chunk_start[chunk];
     const int end_col = args->col_bounds[chunk + 1];
     for (int i = args->col_bounds[chunk]; i < end_col; ++i)
     {
         p[i].start = start;
-        p[i].end = start + count[i];
-        count[i] = start;
-        start = p[i].end;
+        p[i].end = start;
+        start += count[i];
     }
 }
 
@@ -392,20 +403,19 @@ static void transpose_fill_chunk(void *context, int chunk, int thread)
     const TransposeArgs *args = (const TransposeArgs *) context;
     const Matrix *A = args->A;
     Matrix *AT = args->AT;
-    int *count = args->count;
     const unsigned lo = (unsigned) args->col_bounds[chunk];
     const unsigned width = (unsigned) args->col_bounds[chunk + 1] - lo;
     const int *cols = A->i;
 
     for (size_t i = 0; i < A->m; ++i)
     {
-        const int end = A->p[i].end;
-        for (int j = A->p[i].start; j < end; ++j)
+        const int64_t end = A->p[i].end;
+        for (int64_t j = A->p[i].start; j < end; ++j)
         {
             const int col = cols[j];
             if ((unsigned) col - lo < width)
             {
-                const int pos = count[col]++;
+                const int64_t pos = AT->p[col].end++;
                 AT->x[pos] = A->x[j];
                 AT->i[pos] = (int) i;
             }
@@ -426,7 +436,7 @@ static bool transpose_on_pool(const Matrix *A, Matrix *AT, int *work_n_cols,
     }
 
     int col_bounds[THREAD_POOL_MAX_THREADS + 1];
-    int chunk_start[THREAD_POOL_MAX_THREADS + 1];
+    int64_t chunk_start[THREAD_POOL_MAX_THREADS + 1];
     int *count = work_n_cols;
     TransposeArgs args = {A, AT, count, col_bounds, chunk_start};
     const int n_cols = (int) A->n;
@@ -436,10 +446,10 @@ static bool transpose_on_pool(const Matrix *A, Matrix *AT, int *work_n_cols,
     thread_pool_run(pool, transpose_count_chunk, &args, n_chunks);
 
     /* row pointers of AT, on the same column ranges */
-    int start = 0;
+    int64_t start = 0;
     for (int c = 0; c < n_chunks; ++c)
     {
-        int total = chunk_start[c];
+        int64_t total = chunk_start[c];
         chunk_start[c] = start;
         start += total;
     }
@@ -449,9 +459,11 @@ static bool transpose_on_pool(const Matrix *A, Matrix *AT, int *work_n_cols,
 
     /* fill: column ranges with about the same number of entries each */
     col_bounds[0] = 0;
+    const size_t chunks = (size_t) n_chunks;
     for (int c = 1; c < n_chunks; ++c)
     {
-        const int target = (int) (A->nnz * (size_t) c / (size_t) n_chunks);
+        const size_t target =
+            A->nnz / chunks * (size_t) c + A->nnz % chunks * (size_t) c / chunks;
         int lo = col_bounds[c - 1], hi = n_cols;
         while (lo < hi)
         {
@@ -475,7 +487,7 @@ static bool transpose_on_pool(const Matrix *A, Matrix *AT, int *work_n_cols,
 Matrix *transpose_parallel(const Matrix *A, int *work_n_cols, size_t tail,
                            ThreadPool *pool)
 {
-    if (A->nnz + tail > (size_t) INT_MAX)
+    if (tail > SIZE_MAX - A->nnz)
     {
         return NULL;
     }
@@ -500,7 +512,8 @@ void free_matrix(Matrix *A)
 void remove_extra_space(Matrix *A, const int *row_sizes, const int *col_idxs_map,
                         size_t new_n_cols)
 {
-    int j, start, end, len, curr;
+    int64_t j, start, curr;
+    int len;
     curr = 0;
     size_t i, n_deleted_rows;
 
@@ -518,8 +531,7 @@ void remove_extra_space(Matrix *A, const int *row_sizes, const int *col_idxs_map
         }
 
         start = A->p[i].start;
-        end = A->p[i].end;
-        len = end - start;
+        len = row_range_length(A->p[i]);
         memmove(A->x + curr, A->x + start, (size_t) (len) * sizeof(double));
         memmove(A->i + curr, A->i + start, (size_t) (len) * sizeof(int));
         A->p[i - n_deleted_rows].start = curr;
@@ -532,9 +544,9 @@ void remove_extra_space(Matrix *A, const int *row_sizes, const int *col_idxs_map
     A->p[A->m].end = curr;
 
     // shrink size
-    A->x = (double *) ps_realloc(A->x, (size_t) MAX(curr, 1), sizeof(double));
-    A->i = (int *) ps_realloc(A->i, (size_t) MAX(curr, 1), sizeof(int));
-    A->p = (RowRange *) ps_realloc(A->p, (size_t) (A->m + 1), sizeof(RowRange));
+    (void) ps_grow(&A->x, (size_t) MAX(curr, 1), sizeof(double));
+    (void) ps_grow(&A->i, (size_t) MAX(curr, 1), sizeof(int));
+    (void) ps_grow(&A->p, A->m + 1, sizeof(RowRange));
     A->n_alloc = (size_t) MAX(curr, 1);
 
     // -------------------------------------------------------------------------
@@ -554,7 +566,7 @@ void print_row_starts(const RowRange *row_ranges, size_t len)
 {
     for (size_t i = 0; i < len; ++i)
     {
-        printf("%d ", row_ranges[i].start);
+        printf("%" PRId64 " ", row_ranges[i].start);
     }
     printf("\n");
 }
@@ -587,7 +599,7 @@ void count_rows(const Matrix *A, int *row_sizes)
 {
     for (int i = 0; i < A->m; ++i)
     {
-        row_sizes[i] = A->p[i].end - A->p[i].start;
+        row_sizes[i] = row_range_length(A->p[i]);
     }
 }
 
@@ -660,10 +672,10 @@ Matrix *random_matrix_new(size_t n_rows, size_t n_cols, double density)
 void replace_row_A(Matrix *A, int row, double ratio, double *new_vals, int *cols_new,
                    int new_len)
 {
-    int old_start = A->p[row].start;
-    int old_end = A->p[row].end;
-    int total = A->p[A->m].start;
-    int delta = new_len - (old_end - old_start);
+    int64_t old_start = A->p[row].start;
+    int64_t old_end = A->p[row].end;
+    int64_t total = A->p[A->m].start;
+    int delta = new_len - row_range_length(A->p[row]);
     assert((size_t) (total + delta) <= A->n_alloc);
 
     memmove(A->x + old_end + delta, A->x + old_end,

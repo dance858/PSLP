@@ -68,6 +68,12 @@ in that folder contain some trivial public data structures. The API consists of 
    solution to the original problem from a primal-dual solution to the reduced
    problem, where the bound multipliers are $z = Px + c - A^T y$.
 
+For an LP with 64-bit CSR offsets, pass a `ProblemData64` to
+`new_presolver_from_problem64()` and read the reduced result through
+`get_reduced_problem64()`. Only the offsets and nonzero count are widened.
+The row and column dimensions must fit in `int`, and the column IDs remain
+`int`. The same presolve, postsolve, and cleanup functions apply.
+
 In addition, `map_original_sol_to_reduced()` maps a primal-dual point of the
 original LP to the reduced LP, e.g. to warm start a solver on the reduced
 problem from a solution of the original one. See `PSLP_API.h` for details.

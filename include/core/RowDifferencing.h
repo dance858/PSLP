@@ -40,10 +40,10 @@ typedef struct RowDifferencing
    considered. Returns NULL and sets *out to NULL when nothing is rewritten
    (less than a quarter of the entries would go) or on an allocation
    failure: the caller then builds the matrix with matrix_new. */
-Matrix *row_differencing_matrix_new(const double *Ax, const int *Ai, const int *Ap,
-                                    size_t n_rows, size_t n_lin_rows, size_t n_cols,
-                                    size_t nnz, double *lhs, double *rhs,
-                                    RowDifferencing **out);
+Matrix *row_differencing_matrix_new(const double *Ax, const int *Ai,
+                                    CsrOffsets offsets, size_t n_rows,
+                                    size_t n_lin_rows, size_t n_cols, size_t nnz,
+                                    double *lhs, double *rhs, RowDifferencing **out);
 
 /* y of the differenced rows -> y of the original rows, in place. */
 void row_differencing_postsolve_duals(const RowDifferencing *rd, double *y);

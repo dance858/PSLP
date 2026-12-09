@@ -261,12 +261,17 @@ static char *test_matrix_new_parallel()
     Matrix *ref = matrix_new(Ax, Ai, Ap, R->m, R->n, nnz);
     mu_assert("reference", ref != NULL && ref->nnz < nnz);
 
+    int64_t *Ap64 = (int64_t *) ps_malloc(R->m + 1, sizeof(int64_t));
+    mu_assert("wide offsets allocation", Ap64 != NULL);
+    for (size_t row = 0; row <= R->m; ++row) Ap64[row] = Ap[row];
     const int n_workers[] = {0, 1, 7};
     for (int k = 0; k < 3; ++k)
     {
         ThreadPool *pool = thread_pool_new(n_workers[k]);
         mu_assert("pool", pool != NULL);
-        Matrix *A = matrix_new_parallel(Ax, Ai, Ap, R->m, R->n, nnz, pool);
+        CsrOffsets offsets =
+            k == 0 ? (CsrOffsets) {.narrow = Ap} : (CsrOffsets) {.wide = Ap64};
+        Matrix *A = matrix_new_parallel(Ax, Ai, offsets, R->m, R->n, nnz, pool);
         mu_assert("parallel copy", A != NULL);
         mu_assert("dimensions", A->m == ref->m && A->n == ref->n &&
                                     A->nnz == ref->nnz &&
@@ -275,7 +280,7 @@ static char *test_matrix_new_parallel()
                   memcmp(A->p, ref->p, (ref->m + 1) * sizeof(RowRange)) == 0);
         for (size_t i = 0; i < ref->m; ++i)
         {
-            int start = ref->p[i].start;
+            int64_t start = ref->p[i].start;
             size_t len = (size_t) (ref->p[i].end - start);
             mu_assert("column indices",
                       memcmp(A->i + start, ref->i + start, len * sizeof(int)) == 0);
@@ -291,6 +296,7 @@ static char *test_matrix_new_parallel()
     PS_FREE(Ax);
     PS_FREE(Ai);
     PS_FREE(Ap);
+    PS_FREE(Ap64);
     return 0;
 }
 

@@ -78,7 +78,8 @@ bool delete_inactive_rows_from_A(Constraints *constraints)
         return false;
     }
 
-    int i, j, row, col;
+    int i, row, col;
+    int64_t j;
     bool is_rhs_inf, is_lhs_inf;
     int *row_sizes = constraints->state->row_sizes;
     int *col_sizes = constraints->state->col_sizes;
@@ -145,7 +146,8 @@ bool delete_inactive_rows_from_A(Constraints *constraints)
 
 void delete_inactive_rows_from_AT(Constraints *constraints)
 {
-    int j, col, shift;
+    int col, shift;
+    int64_t j;
     const int *row_sizes = constraints->state->row_sizes;
     const int *col_sizes = constraints->state->col_sizes;
     const ColTag *col_tags = constraints->col_tags;
@@ -161,7 +163,7 @@ void delete_inactive_rows_from_AT(Constraints *constraints)
     {
         // skip rows of AT that haven't changed
         if (HAS_TAG(col_tags[col], C_TAG_INACTIVE) ||
-            col_sizes[col] == col_r[col].end - col_r[col].start)
+            col_sizes[col] == row_range_length(col_r[col]))
         {
             continue;
         }
@@ -201,7 +203,8 @@ void delete_inactive_rows(Constraints *constraints)
 
 void delete_inactive_cols_from_A_and_AT(Constraints *constraints)
 {
-    int i, j, row, col, shift;
+    int i, row, col, shift;
+    int64_t j;
     iVec *fixed_cols_to_delete = constraints->state->fixed_cols_to_delete;
     iVec *sub_cols_to_delete = constraints->state->sub_cols_to_delete;
     int *row_sizes = constraints->state->row_sizes;
@@ -265,7 +268,7 @@ void delete_inactive_cols_from_A_and_AT(Constraints *constraints)
     {
         // skip rows of A that haven't changed
         if (HAS_TAG(row_tags[row], R_TAG_INACTIVE) ||
-            row_sizes[row] == row_r[row].end - row_r[row].start)
+            row_sizes[row] == row_range_length(row_r[row]))
         {
             continue;
         }
@@ -279,7 +282,7 @@ void delete_inactive_cols_from_A_and_AT(Constraints *constraints)
             case 0:
                 assert(!iVec_contains(empty_rows, row));
                 iVec_append(empty_rows, row);
-                A->nnz -= (size_t) (row_r[row].end - row_r[row].start);
+                A->nnz -= (size_t) row_range_length(row_r[row]);
                 row_r[row].end = row_r[row].start;
                 break;
             case 1:

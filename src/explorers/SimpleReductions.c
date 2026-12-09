@@ -68,7 +68,7 @@ void delete_fixed_cols_from_problem(Problem *prob)
 
         vals = AT->x + AT->p[col].start;
         rows = AT->i + AT->p[col].start;
-        len = AT->p[col].end - AT->p[col].start;
+        len = row_range_length(AT->p[col]);
 
         // ------------------------------------------------------------------------
         //           update left-and-right hand sides of constraints
@@ -180,7 +180,7 @@ static inline PresolveStatus remove_stonrow(Problem *prob, int row)
         const Matrix *AT = constrs->AT;
         const int *rows = AT->i + AT->p[k].start;
         const double *vals = AT->x + AT->p[k].start;
-        size_t len = (size_t) (AT->p[k].end - AT->p[k].start);
+        size_t len = (size_t) (row_range_length(AT->p[k]));
         save_retrieval_added_rows(postsolve_info, row, rows, vals, len, aik);
         save_retrieval_deleted_row(postsolve_info, row, k_in_P ? 0.0 : ck / aik);
     }
@@ -387,7 +387,8 @@ PresolveStatus check_activities(Problem *prob)
     const double *rhs = prob->constraints->rhs;
     const Matrix *A = prob->constraints->A;
 
-    int i, j, row;
+    int i, row;
+    int64_t j;
 
     for (i = 0; i < acts_to_check->len; ++i)
     {
@@ -707,7 +708,7 @@ void clean_small_coeff_A(Matrix *A, const Bound *bounds, const RowTag *row_tags,
     {
         cols = A->i + A->p[row].start;
         vals = A->x + A->p[row].start;
-        len = A->p[row].end - A->p[row].start;
+        len = row_range_length(A->p[row]);
         cum_changes = 0.0;
 
         for (ii = 0; ii < len; ++ii)

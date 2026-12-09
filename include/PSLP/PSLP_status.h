@@ -16,6 +16,7 @@ extern "C"
         REDUCED = 1 << 0,
         INFEASIBLE = 1 << 1,
         UNBNDORINFEAS = INFEASIBLE | (1 << 2),
+        PSLP_OUT_OF_MEMORY = 1 << 3,
     };
 
 #ifdef __cplusplus

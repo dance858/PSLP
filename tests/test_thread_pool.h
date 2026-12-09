@@ -3,6 +3,7 @@
 
 #include "minunit.h"
 #include "thread_pool.h"
+#include <limits.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -72,8 +73,16 @@ static const char *test_pool_chunk_helpers(void)
 
     /* Item sizes 1, 7, 1, 1: the two chunks split after the heavy item. */
     int prefix[5] = {0, 1, 8, 9, 10};
-    thread_pool_chunk_bounds_by_prefix(prefix, 4, 2, bounds);
+    thread_pool_chunk_bounds_by_prefix((CsrOffsets) {.narrow = prefix}, 4, 2,
+                                       bounds);
     mu_assert("bounds by prefix",
+              bounds[0] == 0 && bounds[1] == 2 && bounds[2] == 4);
+
+    const int64_t wide_prefix[] = {0, 1, (int64_t) INT_MAX + 50,
+                                   (int64_t) INT_MAX + 51, (int64_t) INT_MAX + 52};
+    thread_pool_chunk_bounds_by_prefix((CsrOffsets) {.wide = wide_prefix}, 4, 2,
+                                       bounds);
+    mu_assert("bounds across INT_MAX",
               bounds[0] == 0 && bounds[1] == 2 && bounds[2] == 4);
 
     /* Two chunks, three buckets: counts become write positions, bucket major. */

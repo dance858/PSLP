@@ -48,14 +48,14 @@ void postsolver_map_to_reduced(const PostsolveInfo *info, const int *col_map,
                                double *x_work, double *y_work, double *x_red,
                                double *y_red)
 {
-    int n_reductions = (int) info->type->len;
+    int64_t n_reductions = (int64_t) info->type->len;
     const ReductionType *reductions = info->type->data;
     const int *indices = info->indices->data;
     const double *vals = info->vals->data;
-    const int *starts = info->starts->data;
+    const int64_t *starts = info->starts->data;
     bool map_primal = (x_red != NULL);
     bool map_dual = (y_red != NULL);
-    assert(n_reductions == (int) info->starts->len - 1);
+    assert(n_reductions == (int64_t) info->starts->len - 1);
     assert(!map_primal || (x != NULL && x_work != NULL));
     assert(!map_dual || (y != NULL && y_work != NULL));
 
@@ -77,11 +77,11 @@ void postsolver_map_to_reduced(const PostsolveInfo *info, const int *col_map,
     // caller recomputes it from the reduced problem data. Reductions that
     // shrink the admissible sign of a surviving row's multiplier (EQ_TO_INEQ,
     // SIDE_RELAXED) project the multiplier onto that sign.
-    for (int t = 0; t < n_reductions; ++t)
+    for (int64_t t = 0; t < n_reductions; ++t)
     {
         ReductionType type = reductions[t];
-        int start = starts[t];
-        int len = starts[t + 1] - start;
+        int64_t start = starts[t];
+        int64_t len = starts[t + 1] - start;
 
         if (type == PARALLEL_COL)
         {
@@ -203,16 +203,16 @@ void postsolver_map_to_reduced(const PostsolveInfo *info, const int *col_map,
 
 /* z = c - A^T y for the reduced problem. This assumes an LP; for a QP the term
    P x is missing, which is why 'map_original_sol_to_reduced' refuses QPs. */
-static void compute_reduced_dual_slack(double *z, const ProblemData *prob,
-                                       const double *y)
+static void compute_reduced_dual_slack(double *z, const Matrix *A,
+                                       const double *cost, const double *y)
 {
-    memcpy(z, prob->c, prob->n * sizeof(double));
+    if (A->n > 0) memcpy(z, cost, A->n * sizeof(double));
 
-    for (size_t i = 0; i < prob->m; ++i)
+    for (size_t i = 0; i < A->m; ++i)
     {
-        for (int p = prob->Ap[i]; p < prob->Ap[i + 1]; ++p)
+        for (int64_t p = A->p[i].start; p < A->p[i].end; ++p)
         {
-            z[prob->Ai[p]] -= prob->Ax[p] * y[i];
+            z[A->i[p]] -= A->x[p] * y[i];
         }
     }
 }
@@ -221,11 +221,14 @@ bool map_original_sol_to_reduced(Presolver *presolver, const double *x,
                                  const double *y, double *x_red, double *y_red,
                                  double *z_red)
 {
-    State *data = presolver->prob->constraints->state;
+    const Constraints *constraints = presolver->prob->constraints;
+    State *data = constraints->state;
     const Mapping *maps = data->work->mappings;
     const FoldMaps *fold_maps = data->work->fold_maps;
     const RowDifferencing *row_differencing = data->work->row_differencing;
     const ProblemData *reduced_prob = presolver->reduced_prob;
+    const bool has_reduced =
+        get_reduced_problem64(presolver) || (reduced_prob && reduced_prob->Ap);
     size_t n_cols_orig = presolver->stats->n_cols_original;
     size_t n_rows_orig = presolver->stats->n_rows_original;
     /* the dimensions the records live in; the original ones without a fold */
@@ -293,12 +296,12 @@ bool map_original_sol_to_reduced(Presolver *presolver, const double *x,
     // project onto the (possibly tightened) bounds of the reduced problem. The
     // bounds are gone after 'free_presolver_reduced_problem', in which case
     // x_red is returned unprojected.
-    if (x_red && reduced_prob->lbs && reduced_prob->ubs)
+    if (x_red && has_reduced)
     {
-        for (size_t j = 0; j < reduced_prob->n; ++j)
+        for (size_t j = 0; j < constraints->A->n; ++j)
         {
-            x_red[j] =
-                MIN(MAX(x_red[j], reduced_prob->lbs[j]), reduced_prob->ubs[j]);
+            x_red[j] = MIN(MAX(x_red[j], constraints->bounds[j].lb),
+                           constraints->bounds[j].ub);
         }
     }
 
@@ -307,7 +310,7 @@ bool map_original_sol_to_reduced(Presolver *presolver, const double *x,
         return true;
     }
 
-    if (!reduced_prob->Ax)
+    if (!has_reduced)
     {
         // The reduced problem data was released by
         // 'free_presolver_reduced_problem', so z_red cannot be computed.
@@ -317,6 +320,7 @@ bool map_original_sol_to_reduced(Presolver *presolver, const double *x,
         return false;
     }
 
-    compute_reduced_dual_slack(z_red, reduced_prob, y_red);
+    compute_reduced_dual_slack(z_red, constraints->A, presolver->prob->obj->c,
+                               y_red);
     return true;
 }

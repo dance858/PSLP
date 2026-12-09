@@ -135,7 +135,7 @@ static inline void P_dual_fix(Problem *prob, int col)
     // an infinite bound is stored as +-INF, so gmin / gmax become infinite
     // when they depend on one and the tests below fail by themselves
     double Pkk = 0.0, gmin = prob->obj->c[col], gmax = gmin;
-    for (int jj = P->p[col].start; jj < P->p[col].end; ++jj)
+    for (int64_t jj = P->p[col].start; jj < P->p[col].end; ++jj)
     {
         int l = P->i[jj];
         double Pkl = P->x[jj];

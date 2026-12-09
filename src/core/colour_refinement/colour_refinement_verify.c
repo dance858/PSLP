@@ -54,7 +54,7 @@ static int line_pairs(const RefineSide *side, const int *other_classes, int line
                       EntryPair *pairs)
 {
     int count = 0;
-    for (int idx = side->p[line].start; idx < side->p[line].end; ++idx)
+    for (int64_t idx = side->p[line].start; idx < side->p[line].end; ++idx)
     {
         EntryPair pair = {(uint64_t) other_classes[side->i[idx]],
                           value_bits(side->x[idx])};
@@ -72,7 +72,7 @@ static ColourRefinementResult verify_side(const RefineSide *side, const int *cla
     int max_length = 0;
     for (int line = 0; line < n_lines; ++line)
     {
-        int length = side->p[line].end - side->p[line].start;
+        int length = row_range_length(side->p[line]);
         max_length = length > max_length ? length : max_length;
     }
     int *lowest = (int *) ps_malloc((size_t) n_lines + 1, sizeof(int));

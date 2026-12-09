@@ -32,6 +32,8 @@
 #ifndef PRESOLVER_H
 #define PRESOLVER_H
 
+#include <stdint.h>
+
 #ifdef __cplusplus
 #include <cstdbool>
 #include <cstddef> // size_t
@@ -39,7 +41,7 @@ extern "C"
 {
 #else
 #include <stdbool.h>
-#include <stddef.h> // size_t
+#include <stddef.h>
 #endif
 
 #include "PSLP_status.h"
@@ -184,6 +186,27 @@ extern "C"
         size_t n_cones;
     } ProblemData;
 
+    /* An LP with 64-bit CSR offsets and int column IDs. As for ProblemData,
+       rows must have sorted, unique columns. m and n must fit in int and
+       Ap[m] must equal nnz. The presolver copies input arrays and owns the
+       arrays in the reduced view. */
+    typedef struct
+    {
+        const double *Ax;
+        const int *Ai;
+        const int64_t *Ap;
+        size_t m;
+        size_t n;
+        int64_t nnz;
+
+        const double *lhs;
+        const double *rhs;
+        const double *c;
+        const double *lbs;
+        const double *ubs;
+        double obj_offset;
+    } ProblemData64;
+
     /* struct corresponding to the presolver:
          - 'stats' contains statistics about the presolving process
          - 'stgs' contains the settings used for presolving
@@ -230,11 +253,22 @@ extern "C"
                              const double *rhs, const double *lbs, const double *ubs,
                              const double *c, const Settings *stgs);
 
+    /* Initialize a wide LP. Returns NULL if the input is invalid or if the
+       presolver cannot allocate memory. Use get_reduced_problem64 rather than
+       the handle's reduced_prob field, which is NULL on a wide handle. */
+    Presolver *new_presolver_from_problem64(const ProblemData64 *problem,
+                                            const Settings *stgs);
+
+    /* The reduced view of a wide handle after a successful run. Returns NULL
+       for legacy handles and before a result exists or after it is freed. */
+    const ProblemData64 *get_reduced_problem64(const Presolver *presolver);
+
     /* Free the memory allocated for the presolver. */
     void free_presolver(Presolver *presolver);
 
-    /* Runs the presolver. At completion, the 'reduced_prob' field of the
-       presolver contains the presolved problem. */
+    /* Runs the presolver. After success, read the reduced problem through
+       reduced_prob for a legacy handle or get_reduced_problem64 for a wide
+       handle. PSLP_OUT_OF_MEMORY indicates result allocation failure. */
     PresolveStatus run_presolver(Presolver *presolver);
 
     /* Free the presolved problem data owned by 'presolver' after the caller has

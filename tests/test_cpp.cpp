@@ -1,6 +1,7 @@
 #include "PSLP_API.h"
 #include "PSLP_stats.h"
 #include <cassert>
+#include <cstdint>
 #include <iostream>
 #include <limits>
 
@@ -53,6 +54,43 @@ int main()
               << presolver->stats->nnz_original - presolver->stats->nnz_reduced
               << " non-zeros during presolving." << std::endl;
 
+    std::int64_t Ap64[28];
+    for (int i = 0; i <= n_rows; ++i)
+        Ap64[i] = Ap[i];
+    ProblemData64 wide = {};
+    wide.Ax = Ax;
+    wide.Ai = Ai;
+    wide.Ap = Ap64;
+    wide.m = n_rows;
+    wide.n = n_cols;
+    wide.nnz = nnz;
+    wide.lhs = lhs;
+    wide.rhs = rhs;
+    wide.c = c;
+    wide.lbs = lbs;
+    wide.ubs = ubs;
+    Presolver *presolver_wide = new_presolver_from_problem64(&wide, stgs);
+    assert(presolver_wide != nullptr);
+    PresolveStatus wide_status = run_presolver(presolver_wide);
+    assert(wide_status == status);
+    const ProblemData64 *reduced64 = get_reduced_problem64(presolver_wide);
+    const ProblemData *reduced = presolver->reduced_prob;
+    assert(reduced64 && reduced64->m == reduced->m && reduced64->n == reduced->n &&
+           reduced64->nnz == static_cast<std::int64_t>(reduced->nnz));
+    for (size_t i = 0; i <= reduced->m; ++i)
+        assert(reduced64->Ap[i] == reduced->Ap[i]);
+    for (size_t i = 0; i < reduced->nnz; ++i)
+        assert(reduced64->Ai[i] == reduced->Ai[i] && reduced64->Ax[i] == reduced->Ax[i]);
+    double x[32] = {}, y[27] = {};
+    double narrow_x[32], narrow_y[27], narrow_z[32];
+    double wide_x[32], wide_y[27], wide_z[32];
+    assert(map_original_sol_to_reduced(presolver, x, y, narrow_x, narrow_y, narrow_z));
+    assert(map_original_sol_to_reduced(presolver_wide, x, y, wide_x, wide_y, wide_z));
+    for (size_t i = 0; i < reduced->n; ++i)
+        assert(wide_x[i] == narrow_x[i] && wide_z[i] == narrow_z[i]);
+    for (size_t i = 0; i < reduced->m; ++i)
+        assert(wide_y[i] == narrow_y[i]);
+    free_presolver(presolver_wide);
     free_presolver(presolver);
 
     // the same LP plus a diagonal quadratic term on x1

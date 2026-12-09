@@ -47,21 +47,21 @@ PostsolveInfo *postsolve_info_new(size_t n_rows, size_t n_cols)
     /* enable conversion compiler warnings */
     PSLP_DIAG_POP();
 
-    info->starts = iVec_new(init_size);
+    info->starts = tapeOffsetVec_new(init_size);
     info->indices = iVec_new(init_size);
     info->vals = dVec_new(init_size);
     info->type = u16Vec_new(init_size);
     if (!info->starts || !info->indices || !info->vals || !info->type)
     {
-        PS_FREE(info->starts);
-        PS_FREE(info->indices);
-        PS_FREE(info->vals);
-        PS_FREE(info->type);
+        tapeOffsetVec_free(info->starts);
+        iVec_free(info->indices);
+        dVec_free(info->vals);
+        u16Vec_free(info->type);
         PS_FREE(info);
         return NULL;
     }
 
-    iVec_append(info->starts, 0);
+    tapeOffsetVec_append(info->starts, 0);
     return info;
 }
 
@@ -72,7 +72,7 @@ void postsolve_info_free(PostsolveInfo *info)
         return;
     }
 
-    iVec_free(info->starts);
+    tapeOffsetVec_free(info->starts);
     iVec_free(info->indices);
     dVec_free(info->vals);
     u16Vec_free(info->type);
@@ -172,7 +172,8 @@ static void retrieve_sub_col_dton(Solution *sol, const SubColDtonRecord *r)
 
 static void retrieve_fix_col_inf(Solution *sol, const FixedColInfRecord *r)
 {
-    int i, j, pos;
+    int i, j;
+    int64_t pos;
     double coeff = 0;
     double val, side;
     int n_rows = r->n_rows;
@@ -459,18 +460,18 @@ void postsolver_run(const PostsolveInfo *info, Solution *sol, const double *x,
 {
     const int *col_map = info->col_map;
     const int *row_map = info->row_map;
-    int n_reductions = (int) info->type->len;
+    int64_t n_reductions = (int64_t) info->type->len;
     ReductionType *reductions = info->type->data;
     const int *indices = info->indices->data;
     const double *vals = info->vals->data;
-    const int *starts = info->starts->data;
-    assert(n_reductions == info->starts->len - 1);
+    const int64_t *starts = info->starts->data;
+    assert(n_reductions == (int64_t) info->starts->len - 1);
     ReductionType type;
-    int start, len;
+    int64_t start, len;
 
     copy_reduced_sol_to_orginal(sol, x, y, z, col_map, row_map);
 
-    for (int i = n_reductions - 1; i >= 0; --i)
+    for (int64_t i = n_reductions - 1; i >= 0; --i)
     {
         type = reductions[i];
         start = starts[i];
@@ -540,7 +541,7 @@ void postsolver_run(const PostsolveInfo *info, Solution *sol, const double *x,
             BoundChangeTheRowRecord row =
                 decode_bound_change_the_row(indices + start, vals + start, len);
             int bound_changes_processed = 0;
-            int j = i - 1;
+            int64_t j = i - 1;
 
             while (bound_changes_processed < row.num_of_bound_changes)
             {
@@ -646,7 +647,7 @@ void save_retrieval_fixed_col(PostsolveInfo *info, int col, double val, double c
         iVec_append_array(info->indices, Pcols, P_len);
         dVec_append_array(info->vals, Pvals, P_len);
     }
-    iVec_append(info->starts, (int) info->indices->len);
+    tapeOffsetVec_append(info->starts, (int64_t) info->indices->len);
     assert(info->starts->len == info->type->len + 1);
     assert(info->vals->len == info->indices->len);
 }
@@ -665,7 +666,7 @@ void save_retrieval_fixed_col_inf(PostsolveInfo *info, int col, int pos_inf,
     double side;
 
     int *rows = AT->i + AT->p[col].start;
-    int n_rows = AT->p[col].end - constraints->AT->p[col].start;
+    int n_rows = row_range_length(AT->p[col]);
 
     u16Vec_append(info->type, FIXED_COL_INF);
     iVec_append(info->indices, pos_inf);
@@ -687,7 +688,7 @@ void save_retrieval_fixed_col_inf(PostsolveInfo *info, int col, int pos_inf,
         assert(HAS_TAG(row_tags[row], (R_TAG_LHS_INF | R_TAG_RHS_INF)));
     }
 
-    iVec_append(info->starts, (int) info->indices->len);
+    tapeOffsetVec_append(info->starts, (int64_t) info->indices->len);
     assert(info->starts->len == info->type->len + 1);
     assert(info->vals->len == info->indices->len);
 }
@@ -703,7 +704,7 @@ void save_retrieval_sub_col(PostsolveInfo *info, int col, const int *cols,
     dVec_append(info->vals, rhs);
     dVec_append_array(info->vals, coeffs, len);
     dVec_append(info->vals, ck);
-    iVec_append(info->starts, (int) info->indices->len);
+    tapeOffsetVec_append(info->starts, (int64_t) info->indices->len);
     assert(info->starts->len == info->type->len + 1);
     assert(info->indices->len == info->vals->len);
 }
@@ -716,7 +717,7 @@ void save_retrieval_sub_col_dton(PostsolveInfo *info, int k, int s, double mult,
     iVec_append(info->indices, s);
     dVec_append(info->vals, mult);
     dVec_append(info->vals, shift);
-    iVec_append(info->starts, (int) info->indices->len);
+    tapeOffsetVec_append(info->starts, (int64_t) info->indices->len);
     assert(info->starts->len == info->type->len + 1);
     assert(info->indices->len == info->vals->len);
 }
@@ -736,7 +737,7 @@ void save_retrieval_parallel_col(PostsolveInfo *info, double ub_j, double lb_j,
     dVec_append(info->vals, lb_k);
     dVec_append(info->vals, ub_k);
     dVec_append(info->vals, ratio);
-    iVec_append(info->starts, (int) info->indices->len);
+    tapeOffsetVec_append(info->starts, (int64_t) info->indices->len);
     assert(info->starts->len == info->type->len + 1);
     assert(info->vals->len == info->indices->len);
 }
@@ -746,7 +747,7 @@ void save_retrieval_deleted_row(PostsolveInfo *info, int row, double val)
     u16Vec_append(info->type, DELETED_ROW);
     iVec_append(info->indices, row);
     dVec_append(info->vals, val);
-    iVec_append(info->starts, (int) info->indices->len);
+    tapeOffsetVec_append(info->starts, (int64_t) info->indices->len);
     assert(info->starts->len == info->type->len + 1);
     assert(info->vals->len == info->indices->len);
 }
@@ -759,7 +760,7 @@ void save_retrieval_deleted_row_zk(PostsolveInfo *info, int row, int col, double
     iVec_append(info->indices, col);
     dVec_append(info->vals, aik);
     dVec_append(info->vals, Pkk);
-    iVec_append(info->starts, (int) info->indices->len);
+    tapeOffsetVec_append(info->starts, (int64_t) info->indices->len);
     assert(info->starts->len == info->type->len + 1);
     assert(info->vals->len == info->indices->len);
 }
@@ -771,7 +772,7 @@ void save_retrieval_added_row(PostsolveInfo *info, int i, int j, double ratio)
     iVec_append(info->indices, j);
     dVec_append(info->vals, ratio);
     dVec_append(info->vals, DUMMY_VALUE);
-    iVec_append(info->starts, (int) info->indices->len);
+    tapeOffsetVec_append(info->starts, (int64_t) info->indices->len);
     assert(info->starts->len == info->type->len + 1);
     assert(info->vals->len == info->indices->len);
 }
@@ -784,7 +785,7 @@ void save_retrieval_added_rows(PostsolveInfo *info, int i, const int *rows,
     iVec_append_array(info->indices, rows, len);
     dVec_append(info->vals, aik);
     dVec_append_array(info->vals, vals, len);
-    iVec_append(info->starts, (int) info->indices->len);
+    tapeOffsetVec_append(info->starts, (int64_t) info->indices->len);
     assert(info->starts->len == info->type->len + 1);
     assert(info->vals->len == info->indices->len);
 }
@@ -800,7 +801,7 @@ void save_retrieval_bound_change_no_row(PostsolveInfo *info, int j,
     iVec_append(info->indices, is_original_other_bound_lower_bound);
     dVec_append(info->vals, implied_bound);
     dVec_append(info->vals, original_other_bound);
-    iVec_append(info->starts, (int) info->indices->len);
+    tapeOffsetVec_append(info->starts, (int64_t) info->indices->len);
     assert(info->starts->len == info->type->len + 1);
     assert(info->vals->len == info->indices->len);
 }
@@ -814,7 +815,7 @@ void save_retrieval_bound_change_the_row(PostsolveInfo *info, int i, const int *
     iVec_append_array(info->indices, cols, len);
     dVec_append(info->vals, (double) num_of_bound_changes);
     dVec_append_array(info->vals, vals, len);
-    iVec_append(info->starts, (int) info->indices->len);
+    tapeOffsetVec_append(info->starts, (int64_t) info->indices->len);
     assert(info->starts->len == info->type->len + 1);
     assert(info->vals->len == info->indices->len);
 }
@@ -838,7 +839,7 @@ void save_retrieval_rhs_or_lhs_change(PostsolveInfo *info, int i, const double *
     dVec_append(info->vals, new_side);
     dVec_append(info->vals, ratio);
     dVec_append_array(info->vals, vals, len);
-    iVec_append(info->starts, (int) info->indices->len);
+    tapeOffsetVec_append(info->starts, (int64_t) info->indices->len);
     assert(info->starts->len == info->type->len + 1);
     assert(info->vals->len == info->indices->len);
 }
@@ -850,7 +851,7 @@ void save_retrieval_parallel_row(PostsolveInfo *info, int i, int j, double ratio
     iVec_append(info->indices, j);
     dVec_append(info->vals, ratio);
     dVec_append(info->vals, DUMMY_VALUE);
-    iVec_append(info->starts, (int) info->indices->len);
+    tapeOffsetVec_append(info->starts, (int64_t) info->indices->len);
     assert(info->starts->len == info->type->len + 1);
     assert(info->vals->len == info->indices->len);
 }
@@ -863,7 +864,7 @@ void save_retrieval_eq_to_ineq(PostsolveInfo *info, int row, double val, int sig
     iVec_append(info->indices, sign);
     dVec_append(info->vals, val);
     dVec_append(info->vals, DUMMY_VALUE);
-    iVec_append(info->starts, (int) info->indices->len);
+    tapeOffsetVec_append(info->starts, (int64_t) info->indices->len);
     assert(info->starts->len == info->type->len + 1);
     assert(info->vals->len == info->indices->len);
 }
@@ -876,7 +877,7 @@ void save_retrieval_side_relaxed(PostsolveInfo *info, int row, int sign)
     iVec_append(info->indices, sign);
     dVec_append(info->vals, DUMMY_VALUE);
     dVec_append(info->vals, DUMMY_VALUE);
-    iVec_append(info->starts, (int) info->indices->len);
+    tapeOffsetVec_append(info->starts, (int64_t) info->indices->len);
     assert(info->starts->len == info->type->len + 1);
     assert(info->vals->len == info->indices->len);
 }

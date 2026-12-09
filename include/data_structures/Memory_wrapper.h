@@ -20,6 +20,7 @@
 #define MEMORY_WRAPPER_H
 
 #include <stdbool.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -34,6 +35,7 @@ void ps_hint_huge_pages(void *p, size_t bytes);
 
 static inline void *ps_malloc(size_t n, size_t size)
 {
+    if (size && n > SIZE_MAX / size) return NULL;
     void *p = malloc(n * size);
     if (n * size >= PS_HUGE_PAGE_MIN_BYTES) ps_hint_huge_pages(p, n * size);
     return p;
@@ -41,6 +43,7 @@ static inline void *ps_malloc(size_t n, size_t size)
 
 static inline void *ps_calloc(size_t n, size_t size)
 {
+    if (size && n > SIZE_MAX / size) return NULL;
     void *p = calloc(n, size);
     if (n * size >= PS_HUGE_PAGE_MIN_BYTES) ps_hint_huge_pages(p, n * size);
     return p;
@@ -55,6 +58,7 @@ static inline void *ps_calloc(size_t n, size_t size)
 
 static inline void *ps_realloc(void *p, size_t n, size_t size)
 {
+    if (size && n > SIZE_MAX / size) return NULL;
     void *q = realloc(p, n * size);
     if (n * size >= PS_HUGE_PAGE_MIN_BYTES) ps_hint_huge_pages(q, n * size);
     return q;

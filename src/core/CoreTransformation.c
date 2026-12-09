@@ -45,7 +45,7 @@ bool is_fixing_negligible(const Constraints *constraints, int col, double width)
     const RowTag *row_tags = constraints->row_tags;
     const ColTag *col_tags = constraints->col_tags;
 
-    for (int ii = AT->p[col].start; ii < AT->p[col].end; ++ii)
+    for (int64_t ii = AT->p[col].start; ii < AT->p[col].end; ++ii)
     {
         int row = AT->i[ii];
         if (HAS_TAG(row_tags[row], R_TAG_INACTIVE))
@@ -59,7 +59,7 @@ bool is_fixing_negligible(const Constraints *constraints, int col, double width)
             return false;
         }
 
-        for (int jj = A->p[row].start; jj < A->p[row].end; ++jj)
+        for (int64_t jj = A->p[row].start; jj < A->p[row].end; ++jj)
         {
             int j = A->i[jj];
             if (j != col && !HAS_TAG(col_tags[j], C_TAG_INACTIVE) &&
@@ -97,7 +97,7 @@ PresolveStatus fix_col(Problem *prob, int col, double val)
     const Matrix *AT = constraints->AT;
     const double *vals = AT->x + AT->p[col].start;
     const int *rows = AT->i + AT->p[col].start;
-    int len = AT->p[col].end - AT->p[col].start;
+    int len = row_range_length(AT->p[col]);
 
     // The postsolve record is saved before the objective is updated so that
     // both see the same c[col] and row col of P; the objective update is the
@@ -111,7 +111,7 @@ PresolveStatus fix_col(Problem *prob, int col, double val)
     }
     else
     {
-        assert(data->P_row_sizes[col] == P->p[col].end - P->p[col].start);
+        assert(data->P_row_sizes[col] == row_range_length(P->p[col]));
         save_retrieval_fixed_col(data->postsolve_info, col, val, prob->obj->c[col],
                                  vals, rows, (size_t) len, P->x + P->p[col].start,
                                  P->i + P->p[col].start,
@@ -148,7 +148,7 @@ void fix_col_to_negative_inf(Problem *prob, int col)
     save_retrieval_fixed_col_inf(postsolve_info, col, -1, constraints,
                                  constraints->bounds[col].ub);
 
-    for (int i = AT->p[col].start; i < AT->p[col].end; ++i)
+    for (int64_t i = AT->p[col].start; i < AT->p[col].end; ++i)
     {
         int row = AT->i[i];
         // if the same row has two variables that we fix to neg inf, it
@@ -187,7 +187,7 @@ void fix_col_to_positive_inf(Problem *prob, int col)
     save_retrieval_fixed_col_inf(postsolve_info, col, 1, constraints,
                                  constraints->bounds[col].lb);
 
-    for (int i = AT->p[col].start; i < AT->p[col].end; ++i)
+    for (int64_t i = AT->p[col].start; i < AT->p[col].end; ++i)
     {
         int row = AT->i[i];
 
@@ -216,8 +216,7 @@ PresolveStatus update_lb(Constraints *constraints, int col, double new_lb,
     const Matrix *A = constraints->A;
     return update_lb_with_row(constraints, col, new_lb, row, A->i + A->p[row].start,
                               A->x + A->p[row].start,
-                              (size_t) (A->p[row].end - A->p[row].start)
-                                  HUGE_BOUND_ARG);
+                              (size_t) (row_range_length(A->p[row])) HUGE_BOUND_ARG);
 }
 
 PresolveStatus update_lb_with_row(Constraints *constraints, int col, double new_lb,
@@ -245,7 +244,7 @@ PresolveStatus update_lb_with_row(Constraints *constraints, int col, double new_
         const Matrix *AT = constraints->AT;
         const double *vals = AT->x + AT->p[col].start;
         const int *rows = AT->i + AT->p[col].start;
-        int len = AT->p[col].end - AT->p[col].start;
+        int len = row_range_length(AT->p[col]);
         State *data = constraints->state;
         Activity *activities = data->activities;
 
@@ -277,8 +276,7 @@ PresolveStatus update_ub(Constraints *constraints, int col, double new_ub,
     const Matrix *A = constraints->A;
     return update_ub_with_row(constraints, col, new_ub, row, A->i + A->p[row].start,
                               A->x + A->p[row].start,
-                              (size_t) (A->p[row].end - A->p[row].start)
-                                  HUGE_BOUND_ARG);
+                              (size_t) (row_range_length(A->p[row])) HUGE_BOUND_ARG);
 }
 
 PresolveStatus update_ub_with_row(Constraints *constraints, int col, double new_ub,
@@ -307,7 +305,7 @@ PresolveStatus update_ub_with_row(Constraints *constraints, int col, double new_
         const Matrix *AT = constraints->AT;
         const double *vals = AT->x + AT->p[col].start;
         const int *rows = AT->i + AT->p[col].start;
-        int len = AT->p[col].end - AT->p[col].start;
+        int len = row_range_length(AT->p[col]);
         State *data = constraints->state;
         Activity *activities = data->activities;
 
@@ -536,7 +534,7 @@ bool is_ub_implied_free(const ConstColView *col, Activity *acts, const double *l
         int i = col->rows[ii];
         assert(!HAS_TAG(row_tags[i], R_TAG_INACTIVE));
 
-        int len = A->p[i].end - A->p[i].start;
+        int len = row_range_length(A->p[i]);
         ConstRowView row =
             new_const_rowview(A->x + A->p[i].start, A->i + A->p[i].start, &len,
                               A->p + i, lhs + i, rhs + i, row_tags + i, i);
@@ -572,7 +570,7 @@ bool is_lb_implied_free(const ConstColView *col, Activity *acts, const double *l
         int i = col->rows[ii];
         assert(!HAS_TAG(row_tags[i], R_TAG_INACTIVE));
 
-        int len = A->p[i].end - A->p[i].start;
+        int len = row_range_length(A->p[i]);
         ConstRowView row =
             new_const_rowview(A->x + A->p[i].start, A->i + A->p[i].start, &len,
                               A->p + i, lhs + i, rhs + i, row_tags + i, i);

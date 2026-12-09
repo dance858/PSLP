@@ -264,18 +264,19 @@ void thread_pool_chunk_bounds(int n_items, int n_chunks, int *bounds)
     }
 }
 
-void thread_pool_chunk_bounds_by_prefix(const int *prefix, int n_items, int n_chunks,
-                                        int *bounds)
+void thread_pool_chunk_bounds_by_prefix(CsrOffsets offsets, int n_items,
+                                        int n_chunks, int *bounds)
 {
     bounds[0] = 0;
+    int64_t total = csr_offset(offsets, (size_t) n_items);
     for (int ii = 1; ii < n_chunks; ++ii)
     {
-        int goal = (int) ((int64_t) prefix[n_items] * ii / n_chunks);
+        int64_t goal = total / n_chunks * ii + total % n_chunks * ii / n_chunks;
         int lo = 0, hi = n_items;
         while (lo < hi)
         {
             int mid = lo + (hi - lo) / 2;
-            if (prefix[mid] < goal)
+            if (csr_offset(offsets, (size_t) mid) < goal)
             {
                 lo = mid + 1;
             }

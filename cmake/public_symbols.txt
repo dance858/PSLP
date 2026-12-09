@@ -2,9 +2,11 @@ default_settings
 free_presolver
 free_presolver_reduced_problem
 free_settings
+get_reduced_problem64
 map_original_sol_to_reduced
 new_presolver
 new_presolver_from_problem
+new_presolver_from_problem64
 postsolve
 postsolve_dual_infeas_ray
 postsolve_primal_infeas_ray

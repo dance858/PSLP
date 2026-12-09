@@ -60,14 +60,14 @@ typedef struct RotatedToPRecord
 } RotatedToPRecord;
 
 static inline RotatedToPRecord
-decode_rotated_to_p(const int *indices, const double *vals, int record_len)
+decode_rotated_to_p(const int *indices, const double *vals, int64_t record_len)
 {
     RotatedToPRecord r;
     r.j = indices[0];
     r.w = indices[1];
     r.h = indices[2];
     r.n_tails = indices[3];
-    assert(record_len == 4 + 2 * r.n_tails);
+    assert(record_len == 4 + 2 * (int64_t) r.n_tails);
     (void) record_len; // only used by the assert
     r.a = vals[0];
     r.r_h = vals[1];

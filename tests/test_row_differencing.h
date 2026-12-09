@@ -89,7 +89,7 @@ static bool rd_matches(const RdChain *ch, const double *sides_in, const Matrix *
         {
             return false;
         }
-        for (int q = A->p[r].start; q < A->p[r].end; ++q)
+        for (int64_t q = A->p[r].start; q < A->p[r].end; ++q)
         {
             if (A->x[q] == 0.0 || dense[A->i[q]] != A->x[q]) return false;
             if (q > A->p[r].start && A->i[q - 1] >= A->i[q]) return false;
@@ -133,7 +133,8 @@ static char *test_row_differencing_chain(void)
         memcpy(rhs, ch.rhs, sizeof(rhs));
         RowDifferencing *rd = NULL;
         Matrix *A = row_differencing_matrix_new(
-            ch.Ax, ch.Ai, ch.Ap, RD_K, RD_K, RD_N, (size_t) ch.nnz, lhs, rhs, &rd);
+            ch.Ax, ch.Ai, (CsrOffsets) {.narrow = ch.Ap}, RD_K, RD_K, RD_N,
+            (size_t) ch.nnz, lhs, rhs, &rd);
         mu_assert("the chain must be rewritten", A != NULL && rd != NULL);
         mu_assert("rows 2 to 5", rd->rows->len == 4 && rd->rows->data[0] == 2 &&
                                      rd->rows->data[3] == 5);
@@ -157,7 +158,8 @@ static char *test_row_differencing_chain(void)
         memcpy(rhs, ch.rhs, sizeof(rhs));
         RowDifferencing *rd = NULL;
         Matrix *A = row_differencing_matrix_new(
-            ch.Ax, ch.Ai, ch.Ap, RD_K, RD_K, RD_N, (size_t) ch.nnz, lhs, rhs, &rd);
+            ch.Ax, ch.Ai, (CsrOffsets) {.narrow = ch.Ap}, RD_K, RD_K, RD_N,
+            (size_t) ch.nnz, lhs, rhs, &rd);
         mu_assert("rewritten with zeros",
                   A != NULL && rd != NULL && rd->rows->len == 4);
         mu_assert("entries without zeros", A->nnz == 10 + 21 + 12 + 11 + 11 + 11);
@@ -181,8 +183,9 @@ static char *test_row_differencing_signs_and_sides(void)
     memcpy(lhs, ch.lhs, sizeof(lhs));
     memcpy(rhs, ch.rhs, sizeof(rhs));
     RowDifferencing *rd = NULL;
-    Matrix *A = row_differencing_matrix_new(ch.Ax, ch.Ai, ch.Ap, RD_K, RD_K, RD_N,
-                                            (size_t) ch.nnz, lhs, rhs, &rd);
+    Matrix *A = row_differencing_matrix_new(
+        ch.Ax, ch.Ai, (CsrOffsets) {.narrow = ch.Ap}, RD_K, RD_K, RD_N,
+        (size_t) ch.nnz, lhs, rhs, &rd);
     mu_assert("rewritten", A != NULL && rd != NULL && rd->rows->len == 4);
     mu_assert("alphas", rd->alphas->data[0] == -1 && rd->alphas->data[1] == -1 &&
                             rd->alphas->data[2] == 1 && rd->alphas->data[3] == -1);
@@ -199,8 +202,9 @@ static char *test_row_differencing_signs_and_sides(void)
     rd_chain(&ch, signs2, sides2);
     memcpy(lhs, ch.lhs, sizeof(lhs));
     memcpy(rhs, ch.rhs, sizeof(rhs));
-    A = row_differencing_matrix_new(ch.Ax, ch.Ai, ch.Ap, RD_K, RD_K, RD_N,
-                                    (size_t) ch.nnz, lhs, rhs, &rd);
+    A = row_differencing_matrix_new(ch.Ax, ch.Ai, (CsrOffsets) {.narrow = ch.Ap},
+                                    RD_K, RD_K, RD_N, (size_t) ch.nnz, lhs, rhs,
+                                    &rd);
     mu_assert("rows 2 to 4 only",
               A != NULL && rd->rows->len == 3 && rd->rows->data[2] == 4);
     mu_assert("side kept", rhs[5] == 3.0);
@@ -217,9 +221,9 @@ static bool rd_rejected(RdChain *ch, int n_lin_rows)
     memcpy(lhs, ch->lhs, sizeof(lhs));
     memcpy(rhs, ch->rhs, sizeof(rhs));
     RowDifferencing *rd = NULL;
-    Matrix *A = row_differencing_matrix_new(ch->Ax, ch->Ai, ch->Ap, (size_t) ch->m,
-                                            (size_t) n_lin_rows, RD_N,
-                                            (size_t) ch->nnz, lhs, rhs, &rd);
+    Matrix *A = row_differencing_matrix_new(
+        ch->Ax, ch->Ai, (CsrOffsets) {.narrow = ch->Ap}, (size_t) ch->m,
+        (size_t) n_lin_rows, RD_N, (size_t) ch->nnz, lhs, rhs, &rd);
     bool ok = A == NULL && rd == NULL &&
               memcmp(lhs, ch->lhs, (size_t) ch->m * sizeof(double)) == 0 &&
               memcmp(rhs, ch->rhs, (size_t) ch->m * sizeof(double)) == 0;
@@ -275,8 +279,8 @@ static char *test_row_differencing_rejections(void)
             memcpy(rhs, ch.rhs, sizeof(rhs));
             RowDifferencing *rd = NULL;
             Matrix *A = row_differencing_matrix_new(
-                ch.Ax, ch.Ai, ch.Ap, (size_t) ch.m, (size_t) ch.m, RD_N,
-                (size_t) ch.nnz, lhs, rhs, &rd);
+                ch.Ax, ch.Ai, (CsrOffsets) {.narrow = ch.Ap}, (size_t) ch.m,
+                (size_t) ch.m, RD_N, (size_t) ch.nnz, lhs, rhs, &rd);
             mu_assert("rows after the last pair are copied",
                       A != NULL && rd != NULL && rd->rows->len == 4 &&
                           rd_matches(&ch, ch.rhs, A, lhs, rhs, rd));

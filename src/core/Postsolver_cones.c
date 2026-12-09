@@ -50,7 +50,7 @@ void save_retrieval_rotated_to_p(PostsolveInfo *info, const Constraints *constra
         {
             continue;
         }
-        int p = A->p[t].start;
+        int64_t p = A->p[t].start;
         iVec_append(info->indices, t);
         iVec_append(info->indices, A->i[p]);
         dVec_append(info->vals, A->x[p]);
@@ -59,7 +59,7 @@ void save_retrieval_rotated_to_p(PostsolveInfo *info, const Constraints *constra
     }
     assert(n_saved == n_tails);
     (void) n_saved; // only used by the assert
-    iVec_append(info->starts, (int) info->indices->len);
+    tapeOffsetVec_append(info->starts, (int64_t) info->indices->len);
     assert(info->starts->len == info->type->len + 1);
     assert(info->indices->len == info->vals->len);
 }

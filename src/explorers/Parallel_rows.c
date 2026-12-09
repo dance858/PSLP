@@ -101,7 +101,7 @@ static void supp_and_coeff_hash_rows(const Matrix *A, const RowTag *rowtags,
         // find parallel columns
         assert(!HAS_TAG(rowtags[i], C_TAG_INACTIVE));
 
-        int len = A->p[i].end - A->p[i].start;
+        int len = row_range_length(A->p[i]);
         sparsity_IDs[i] = (int) hash_int_array(A->i + A->p[i].start, len);
         coeff_hashes[i] =
             (int) hash_double_array_with_scale(A->x + A->p[i].start, len);
@@ -234,12 +234,11 @@ static void VERIFY_PARALLEL_ROWS(const Matrix *A, const RowTag *rows_tags,
         ASSERT_NO_INACTIVE_ROWS(temp, rows_tags, n_rows_this_group);
 
         // check that all rows have the same support
-        len1 = A->p[parallel_rows[start]].end - A->p[parallel_rows[start]].start;
+        len1 = row_range_length(A->p[parallel_rows[start]]);
         int *cols1 = A->i + A->p[parallel_rows[start]].start;
         for (j = start + 1; j < end; ++j)
         {
-            assert(len1 ==
-                   A->p[parallel_rows[j]].end - A->p[parallel_rows[j]].start);
+            assert(len1 == row_range_length(A->p[parallel_rows[j]]));
             ARRAYS_EQUAL_INT(cols1, A->i + A->p[parallel_rows[j]].start, len1);
         }
 
@@ -282,13 +281,13 @@ static inline int find_parallel_rows_in_bin(const Matrix *A, const int *bin,
 
     const int *cols1 = A->i + A->p[bin[0]].start;
     const double *vals1 = A->x + A->p[bin[0]].start;
-    int len1 = A->p[bin[0]].end - A->p[bin[0]].start;
+    int len1 = row_range_length(A->p[bin[0]]);
 
     for (i = 1; i < bin_size; ++i)
     {
         const int *cols2 = A->i + A->p[bin[i]].start;
         const double *vals2 = A->x + A->p[bin[i]].start;
-        int len2 = A->p[bin[i]].end - A->p[bin[i]].start;
+        int len2 = row_range_length(A->p[bin[i]]);
 
         // check that the rows have same size
         if (len1 != len2)
@@ -622,8 +621,8 @@ static inline PresolveStatus process_single_bin(const Constraints *constraints,
     if (!is_remaining_row_eq)
     {
         assert(!HAS_TAG(row_tags[remaining_row_idx], R_TAG_EQ));
-        int start = A->p[remaining_row_idx].start;
-        int len = A->p[remaining_row_idx].end - start;
+        int64_t start = A->p[remaining_row_idx].start;
+        int len = row_range_length(A->p[remaining_row_idx]);
         RowTag *row_tag = constraints->row_tags + remaining_row_idx;
         RowView remaining_row = new_rowview(A->x + start, A->i + start, &len, NULL,
                                             constraints->lhs + remaining_row_idx,

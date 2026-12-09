@@ -20,11 +20,13 @@
 #define CORE_POSTSOLVER_H
 
 #include <assert.h>
+#include <limits.h>
 #include <stdbool.h>
 #include <stdint.h>
 
 #include "PSLP_sol.h"
 #include "Tags.h"
+#include "Vec_macros.h"
 #include "glbopts.h"
 
 #define COL_NOT_RETRIEVED INF
@@ -35,6 +37,8 @@ struct u16Vec;
 struct dVec;
 struct iVec;
 struct Constraints;
+
+DEFINE_VECTOR(int64_t, tapeOffset)
 
 typedef uint16_t ReductionType;
 
@@ -78,7 +82,7 @@ typedef struct PostsolveInfo
 
     // contains the start index of the information required to undo a
     // reduction
-    struct iVec *starts;
+    tapeOffsetVec *starts;
 
     // indices and vals contain the information required to undo a reduction
     struct iVec *indices;
@@ -168,7 +172,7 @@ typedef struct FixedColRecord
 } FixedColRecord;
 
 static inline FixedColRecord decode_fixed_col(const int *indices, const double *vals,
-                                              int record_len)
+                                              int64_t record_len)
 {
     FixedColRecord r;
     assert(record_len >= 2);
@@ -176,7 +180,8 @@ static inline FixedColRecord decode_fixed_col(const int *indices, const double *
     r.P_len = indices[1];
     r.val = vals[0];
     r.ck = vals[1];
-    r.len = record_len - 2 - r.P_len;
+    assert(record_len - 2 - r.P_len <= INT_MAX);
+    r.len = (int) (record_len - 2 - r.P_len);
     assert(r.len >= 0 && r.P_len >= 0);
     r.rows = indices + 2;
     r.vals = vals + 2;
@@ -220,19 +225,20 @@ typedef struct FixedColInfRow
 
 /* Returns the row at offset *pos of r's row area and advances *pos to the
    next row. Start from *pos = 0 and call n_rows times. */
-static inline FixedColInfRow fixed_col_inf_row(const FixedColInfRecord *r, int *pos)
+static inline FixedColInfRow fixed_col_inf_row(const FixedColInfRecord *r,
+                                               int64_t *pos)
 {
     FixedColInfRow row;
     row.len = r->row_indices[*pos];
     row.side = r->row_vals[*pos];
     row.cols = r->row_indices + *pos + 1;
     row.coeffs = r->row_vals + *pos + 1;
-    *pos += row.len + 1;
+    *pos += (int64_t) row.len + 1;
     return row;
 }
 
 static inline FixedColInfRecord
-decode_fixed_col_inf(const int *indices, const double *vals, int record_len)
+decode_fixed_col_inf(const int *indices, const double *vals, int64_t record_len)
 {
     FixedColInfRecord r;
     assert(record_len >= 2);
@@ -246,7 +252,7 @@ decode_fixed_col_inf(const int *indices, const double *vals, int record_len)
 
 #ifndef NDEBUG
     // the rows must fill the record exactly
-    int pos = 0;
+    int64_t pos = 0;
     for (int i = 0; i < r.n_rows; ++i)
     {
         assert(pos < record_len - 2);
@@ -283,13 +289,14 @@ typedef struct SubColRecord
 } SubColRecord;
 
 static inline SubColRecord decode_sub_col(const int *indices, const double *vals,
-                                          int record_len)
+                                          int64_t record_len)
 {
     SubColRecord r;
     assert(record_len >= 4);
     r.k = indices[0];
     r.rhs = vals[0];
-    r.len = record_len - 2;
+    assert(record_len - 2 <= INT_MAX);
+    r.len = (int) (record_len - 2);
     r.cols = indices + 1;
     r.vals = vals + 1;
     r.row = indices[1 + r.len];
@@ -316,7 +323,7 @@ typedef struct SubColDtonRecord
 } SubColDtonRecord;
 
 static inline SubColDtonRecord
-decode_sub_col_dton(const int *indices, const double *vals, int record_len)
+decode_sub_col_dton(const int *indices, const double *vals, int64_t record_len)
 {
     SubColDtonRecord r;
     assert(record_len == 2);
@@ -353,7 +360,7 @@ typedef struct ParallelColRecord
 } ParallelColRecord;
 
 static inline ParallelColRecord
-decode_parallel_col(const int *indices, const double *vals, int record_len)
+decode_parallel_col(const int *indices, const double *vals, int64_t record_len)
 {
     ParallelColRecord r;
     assert(record_len == 5);
@@ -383,8 +390,8 @@ typedef struct DeletedRowRecord
     double val;
 } DeletedRowRecord;
 
-static inline DeletedRowRecord decode_deleted_row(const int *indices,
-                                                  const double *vals, int record_len)
+static inline DeletedRowRecord
+decode_deleted_row(const int *indices, const double *vals, int64_t record_len)
 {
     DeletedRowRecord r;
     assert(record_len == 1);
@@ -418,7 +425,7 @@ typedef struct DeletedRowZkRecord
 } DeletedRowZkRecord;
 
 static inline DeletedRowZkRecord
-decode_deleted_row_zk(const int *indices, const double *vals, int record_len)
+decode_deleted_row_zk(const int *indices, const double *vals, int64_t record_len)
 {
     DeletedRowZkRecord r;
     assert(record_len == 2);
@@ -445,7 +452,7 @@ typedef struct AddedRowRecord
 } AddedRowRecord;
 
 static inline AddedRowRecord decode_added_row(const int *indices, const double *vals,
-                                              int record_len)
+                                              int64_t record_len)
 {
     AddedRowRecord r;
     assert(record_len == 2);
@@ -481,8 +488,8 @@ typedef struct SideChangeRecord
     const double *vals;
 } SideChangeRecord;
 
-static inline SideChangeRecord decode_side_change(const int *indices,
-                                                  const double *vals, int record_len)
+static inline SideChangeRecord
+decode_side_change(const int *indices, const double *vals, int64_t record_len)
 {
     SideChangeRecord r;
     assert(record_len >= 4);
@@ -490,7 +497,8 @@ static inline SideChangeRecord decode_side_change(const int *indices,
     r.j = indices[1];
     r.new_side = vals[0];
     r.ratio = vals[1];
-    r.len = record_len - 2;
+    assert(record_len - 2 <= INT_MAX);
+    r.len = (int) (record_len - 2);
     r.cols = indices + 2;
     r.vals = vals + 2;
     return r;
@@ -516,14 +524,15 @@ typedef struct AddedRowsRecord
     const double *vals;
 } AddedRowsRecord;
 
-static inline AddedRowsRecord decode_added_rows(const int *indices,
-                                                const double *vals, int record_len)
+static inline AddedRowsRecord
+decode_added_rows(const int *indices, const double *vals, int64_t record_len)
 {
     AddedRowsRecord r;
     assert(record_len >= 2);
     r.i = indices[0];
     r.aik = vals[0];
-    r.len = record_len - 1;
+    assert(record_len - 1 <= INT_MAX);
+    r.len = (int) (record_len - 1);
     r.rows = indices + 1;
     r.vals = vals + 1;
     return r;
@@ -551,8 +560,9 @@ typedef struct BoundChangeNoRowRecord
     double original_other_bound;
 } BoundChangeNoRowRecord;
 
-static inline BoundChangeNoRowRecord
-decode_bound_change_no_row(const int *indices, const double *vals, int record_len)
+static inline BoundChangeNoRowRecord decode_bound_change_no_row(const int *indices,
+                                                                const double *vals,
+                                                                int64_t record_len)
 {
     BoundChangeNoRowRecord r;
     assert(record_len == 2);
@@ -583,14 +593,16 @@ typedef struct BoundChangeTheRowRecord
     const double *vals;
 } BoundChangeTheRowRecord;
 
-static inline BoundChangeTheRowRecord
-decode_bound_change_the_row(const int *indices, const double *vals, int record_len)
+static inline BoundChangeTheRowRecord decode_bound_change_the_row(const int *indices,
+                                                                  const double *vals,
+                                                                  int64_t record_len)
 {
     BoundChangeTheRowRecord r;
     assert(record_len >= 2);
     r.i = indices[0];
     r.num_of_bound_changes = (int) vals[0];
-    r.len = record_len - 1;
+    assert(record_len - 1 <= INT_MAX);
+    r.len = (int) (record_len - 1);
     r.cols = indices + 1;
     r.vals = vals + 1;
     return r;
@@ -614,7 +626,7 @@ typedef struct ParallelRowRecord
 } ParallelRowRecord;
 
 static inline ParallelRowRecord
-decode_parallel_row(const int *indices, const double *vals, int record_len)
+decode_parallel_row(const int *indices, const double *vals, int64_t record_len)
 {
     ParallelRowRecord r;
     assert(record_len == 2);
@@ -647,8 +659,8 @@ typedef struct EqToIneqRecord
     double val;
 } EqToIneqRecord;
 
-static inline EqToIneqRecord decode_eq_to_ineq(const int *indices,
-                                               const double *vals, int record_len)
+static inline EqToIneqRecord
+decode_eq_to_ineq(const int *indices, const double *vals, int64_t record_len)
 {
     EqToIneqRecord r;
     assert(record_len == 2);
@@ -679,7 +691,7 @@ typedef struct SideRelaxedRecord
 } SideRelaxedRecord;
 
 static inline SideRelaxedRecord
-decode_side_relaxed(const int *indices, const double *vals, int record_len)
+decode_side_relaxed(const int *indices, const double *vals, int64_t record_len)
 {
     SideRelaxedRecord r;
     assert(record_len == 2);

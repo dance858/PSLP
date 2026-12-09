@@ -66,7 +66,7 @@ static inline PresolveStatus process_single_bin(Problem *prob, const int *bin,
         cj = c[j];
         aj_vals = AT->x + col_ranges[j].start;
         aj_cols = AT->i + col_ranges[j].start;
-        len_j = col_ranges[j].end - col_ranges[j].start;
+        len_j = row_range_length(col_ranges[j]);
         recount_ninfs = false;
 
         for (jj = ii + 1; jj < bin_size; ++jj)
@@ -316,7 +316,7 @@ static PresolveStatus process_all_bins(Problem *prob, const int *parallel_cols,
         if (rows_to_recompute[i])
         {
             recompute_n_infs(acts + i, A->x + A->p[i].start, A->i + A->p[i].start,
-                             A->p[i].end - A->p[i].start, col_tags);
+                             row_range_length(A->p[i]), col_tags);
         }
     }
 

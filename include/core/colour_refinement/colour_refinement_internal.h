@@ -185,7 +185,7 @@ static inline uint64_t without_mark(uint64_t signature)
 
 static inline int line_size(const RefineSide *side, int line)
 {
-    return side->p[line].end - side->p[line].start;
+    return row_range_length(side->p[line]);
 }
 
 /* Groups the candidates of a bucket and chooses the keepers of its classes
@@ -211,7 +211,7 @@ struct ColourRefinement
     RefineSide *cols;
     RefineWorkspace *work;
     ThreadPool *pool;
-    int nnz;
+    size_t nnz;
 };
 
 #endif // COLOUR_REFINEMENT_INTERNAL_H

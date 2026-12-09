@@ -110,7 +110,7 @@ static bool dton_tighten_dominated_row(Problem *prob, int i)
     int len = 2;
 
     assert(lhs_inf != rhs_inf);
-    assert(state->row_sizes[i] == 2 && A->p[i].end - A->p[i].start == 2);
+    assert(state->row_sizes[i] == 2 && row_range_length(A->p[i]) == 2);
     ConstRowView row =
         new_const_rowview(vals, cols, &len, A->p + i, constraints->lhs + i,
                           constraints->rhs + i, tag, i);
@@ -185,7 +185,7 @@ static void dton_tighten_column(Problem *prob, int j)
         return;
     }
 
-    for (int p = AT->p[j].start; p < AT->p[j].end; ++p)
+    for (int64_t p = AT->p[j].start; p < AT->p[j].end; ++p)
     {
         int i = AT->i[p];
         bool lhs_inf = HAS_TAG(row_tags[i], R_TAG_LHS_INF);
@@ -228,7 +228,7 @@ void dton_tighten_changed_columns(Problem *prob, const DtonTargets *targets)
     for (int ii = 0; ii < targets->n_targets; ++ii)
     {
         int j = targets->list[ii].col;
-        for (int p = AT->p[j].start; p < AT->p[j].end; ++p)
+        for (int64_t p = AT->p[j].start; p < AT->p[j].end; ++p)
         {
             int i = AT->i[p];
             bool lhs_inf = HAS_TAG(row_tags[i], R_TAG_LHS_INF);

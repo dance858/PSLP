@@ -159,7 +159,7 @@ static void queue_rows_of_changed_cols(Constraints *constraints, PropCtx *ctx)
         bool ub_changed = HAS_TAG(*cTag, C_TAG_UB_CHANGED);
         REMOVE_TAG(*cTag, C_TAG_LB_CHANGED | C_TAG_UB_CHANGED);
 
-        for (int jj = AT->p[cols[ii]].start; jj < AT->p[cols[ii]].end; ++jj)
+        for (int64_t jj = AT->p[cols[ii]].start; jj < AT->p[cols[ii]].end; ++jj)
         {
             Activity *act = state->activities + AT->i[jj];
 
@@ -202,7 +202,7 @@ static PresolveStatus update_lb_within_propagation(double new_lb, double *lb,
     const Matrix *AT = constraints->AT;
     const double *vals = AT->x + AT->p[col].start;
     const int *rows = AT->i + AT->p[col].start;
-    size_t len = (size_t) (AT->p[col].end - AT->p[col].start);
+    size_t len = (size_t) (row_range_length(AT->p[col]));
 
     // -----------------------------------------------------------------------
     // If ub is finite we compare it to the new lower bound (we check for
@@ -272,7 +272,7 @@ static PresolveStatus update_ub_within_propagation(double new_ub, double *ub,
     const Matrix *AT = constraints->AT;
     const double *vals = AT->x + AT->p[col].start;
     const int *rows = AT->i + AT->p[col].start;
-    size_t len = (size_t) (AT->p[col].end - AT->p[col].start);
+    size_t len = (size_t) (row_range_length(AT->p[col]));
 
     // -----------------------------------------------------------------------
     // If lb is finite we compare it to the new upper bound (we check for

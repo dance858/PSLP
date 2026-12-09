@@ -70,9 +70,18 @@ enum Complexity
     MEDIUM = 1 << 0
 };
 
+/* Keep the public Presolver layout unchanged. The library owns every handle. */
+typedef struct
+{
+    Presolver handle;
+    ProblemData64 reduced64;
+    bool wide;
+} PresolverImpl;
+
 static PresolveStats *init_stats(size_t n_rows, size_t n_cols, size_t nnz)
 {
     PresolveStats *stats = (PresolveStats *) ps_calloc(1, sizeof(PresolveStats));
+    RETURN_PTR_IF_NULL(stats, NULL);
     stats->n_rows_original = n_rows;
     stats->n_cols_original = n_cols;
     stats->nnz_original = nnz;
@@ -296,8 +305,13 @@ static void presolver_clean_up(clean_up_scope scope)
     free_locks(scope.locks);
     free_work(scope.work);
     free_state(scope.data);
-    free_constraints(scope.constraints);
-    free_objective(scope.obj);
+    /* Their arrays are freed above. At this point neither wrapper owns them. */
+    if (scope.constraints)
+    {
+        PS_FREE(scope.constraints->cones);
+        PS_FREE(scope.constraints);
+    }
+    PS_FREE(scope.obj);
     free_presolver(scope.presolver);
 }
 
@@ -322,12 +336,11 @@ Presolver *new_presolver(const double *Ax, const int *Ai, const int *Ap, size_t 
     return new_presolver_from_problem(&problem, stgs);
 }
 
-Presolver *new_presolver_from_problem(const ProblemData *problem,
-                                      const Settings *stgs)
+static Presolver *new_presolver_impl(const ProblemData *problem, CsrOffsets offsets,
+                                     const Settings *stgs)
 {
     const double *Ax = problem->Ax;
     const int *Ai = problem->Ai;
-    const int *Ap = problem->Ap;
     size_t m = problem->m;
     size_t n = problem->n;
     size_t nnz = problem->nnz;
@@ -342,7 +355,11 @@ Presolver *new_presolver_from_problem(const ProblemData *problem,
     size_t Pnnz = problem->Pnnz;
 
     /* very basic validation */
-    if (nnz > (size_t) INT_MAX || Pnnz > (size_t) INT_MAX ||
+    if (m > (size_t) INT_MAX || n > (size_t) INT_MAX ||
+        m >= SIZE_MAX / sizeof(RowRange) || n >= SIZE_MAX / sizeof(RowRange) ||
+        nnz > SIZE_MAX / sizeof(double) ||
+        (!offsets.wide && nnz > (size_t) INT_MAX) || Pnnz > (size_t) INT_MAX ||
+        Pnnz > SIZE_MAX / sizeof(double) ||
         (Pnnz > 0 && (Px == NULL || Pi == NULL || Pp == NULL)))
     {
         return NULL;
@@ -406,9 +423,12 @@ Presolver *new_presolver_from_problem(const ProblemData *problem,
         needs_workers ? thread_pool_resolve_n_threads(stgs->n_threads) - 1 : 0);
     if (!work->pool) goto cleanup;
 
-    memcpy(lhs_copy, lhs, n_rows * sizeof(double));
-    memcpy(rhs_copy, rhs, n_rows * sizeof(double));
-    memcpy(c_copy, c, n_cols * sizeof(double));
+    if (n_rows > 0)
+    {
+        memcpy(lhs_copy, lhs, n_rows * sizeof(double));
+        memcpy(rhs_copy, rhs, n_rows * sizeof(double));
+    }
+    if (n_cols > 0) memcpy(c_copy, c, n_cols * sizeof(double));
 
     /* A cone row stores lhs = rhs = r. */
     memcpy(lhs_copy + first_cone_row, rhs_copy + first_cone_row,
@@ -445,12 +465,13 @@ Presolver *new_presolver_from_problem(const ProblemData *problem,
     clock_gettime(CLOCK_MONOTONIC, &row_differencing_timer.start);
     if (stgs->row_differencing)
     {
-        A = row_differencing_matrix_new(Ax, Ai, Ap, n_rows, first_cone_row, n_cols,
-                                        nnz, lhs_copy, rhs_copy,
+        A = row_differencing_matrix_new(Ax, Ai, offsets, n_rows, first_cone_row,
+                                        n_cols, nnz, lhs_copy, rhs_copy,
                                         &work->row_differencing);
     }
     clock_gettime(CLOCK_MONOTONIC, &row_differencing_timer.end);
-    if (!A) A = matrix_new_parallel(Ax, Ai, Ap, n_rows, n_cols, nnz, work->pool);
+    if (!A)
+        A = matrix_new_parallel(Ax, Ai, offsets, n_rows, n_cols, nnz, work->pool);
     if (!A) goto cleanup;
     nnz_row_differencing =
         work->row_differencing ? work->row_differencing->nnz_removed : 0;
@@ -529,14 +550,20 @@ Presolver *new_presolver_from_problem(const ProblemData *problem,
     // ---------------------------------------------------------------------------
     //             Allocate the actual presolver
     // ---------------------------------------------------------------------------
-    presolver = (Presolver *) ps_malloc(1, sizeof(Presolver));
-    obj = objective_new(c_copy, P);
-    if (!presolver || !obj) goto cleanup;
-    obj->offset = problem->obj_offset;
-    presolver->sol = NULL; /* allocated by the first postsolve call */
+    PresolverImpl *impl = (PresolverImpl *) ps_calloc(1, sizeof(PresolverImpl));
+    if (!impl) goto cleanup;
+    presolver = &impl->handle;
+    impl->wide = offsets.wide != NULL;
     presolver->stgs = stgs;
-    presolver->prob = new_problem(constraints, obj);
     presolver->stats = init_stats(n_rows, n_cols, nnz);
+    if (!impl->wide)
+        presolver->reduced_prob = (ProblemData *) ps_calloc(1, sizeof(ProblemData));
+    obj = objective_new(c_copy, P);
+    if (!presolver->stats || (!impl->wide && !presolver->reduced_prob) || !obj)
+        goto cleanup;
+    obj->offset = problem->obj_offset;
+    presolver->prob = new_problem(constraints, obj);
+    if (!presolver->prob) goto cleanup;
     presolver->stats->nnz_removed_trivial =
         nnz - nnz_row_differencing - nnz_stripped;
     presolver->stats->nnz_removed_row_differencing = nnz_row_differencing;
@@ -550,7 +577,6 @@ Presolver *new_presolver_from_problem(const ProblemData *problem,
     presolver->stats->Pnnz_original = Pnnz_stripped;
     presolver->stats->n_cones_original = n_cones;
     presolver->stats->n_cone_rows_original = n_rows - first_cone_row;
-    presolver->reduced_prob = (ProblemData *) ps_calloc(1, sizeof(ProblemData));
     DEBUG(run_debugger(presolver->prob->constraints, false));
     DEBUG(verify_P(presolver->prob, false));
 
@@ -584,6 +610,64 @@ cleanup:
     presolver_clean_up(scope);
 }
     return NULL;
+}
+
+Presolver *new_presolver_from_problem(const ProblemData *problem,
+                                      const Settings *stgs)
+{
+    if (!problem || !stgs) return NULL;
+    return new_presolver_impl(problem, (CsrOffsets){.narrow = problem->Ap}, stgs);
+}
+
+Presolver *new_presolver_from_problem64(const ProblemData64 *problem,
+                                        const Settings *stgs)
+{
+    if (!problem || !stgs || !problem->Ap || problem->nnz < 0 ||
+        (uint64_t) problem->nnz > SIZE_MAX / sizeof(double) ||
+        problem->m > (size_t) INT_MAX || problem->n > (size_t) INT_MAX ||
+        problem->m >= SIZE_MAX / sizeof(RowRange) ||
+        problem->n >= SIZE_MAX / sizeof(RowRange) ||
+        (problem->nnz > 0 && (!problem->Ax || !problem->Ai)) ||
+        (problem->m > 0 && (!problem->lhs || !problem->rhs)) ||
+        (problem->n > 0 && (!problem->lbs || !problem->ubs || !problem->c)))
+    {
+        return NULL;
+    }
+    if (problem->Ap[0] != 0 || problem->Ap[problem->m] != problem->nnz) return NULL;
+
+    for (size_t row = 0; row < problem->m; ++row)
+    {
+        int64_t begin = problem->Ap[row], end = problem->Ap[row + 1];
+        if (end < begin || end > problem->nnz ||
+            (uint64_t) (end - begin) > problem->n)
+            return NULL;
+        int previous = -1;
+        for (int64_t p = begin; p < end; ++p)
+        {
+            int column = problem->Ai[p];
+            if (column <= previous || (size_t) column >= problem->n) return NULL;
+            previous = column;
+        }
+    }
+
+    ProblemData common = {.Ax = problem->Ax,
+                          .Ai = problem->Ai,
+                          .m = problem->m,
+                          .n = problem->n,
+                          .nnz = (size_t) problem->nnz,
+                          .lhs = problem->lhs,
+                          .rhs = problem->rhs,
+                          .c = problem->c,
+                          .lbs = problem->lbs,
+                          .ubs = problem->ubs,
+                          .obj_offset = problem->obj_offset};
+    return new_presolver_impl(&common, (CsrOffsets){.wide = problem->Ap}, stgs);
+}
+
+const ProblemData64 *get_reduced_problem64(const Presolver *presolver)
+{
+    const PresolverImpl *impl = (const PresolverImpl *) presolver;
+    return impl && impl->reduced64.Ap ? &impl->reduced64 : NULL;
 }
 
 /* This function updates the termination criterion for the presolver.
@@ -826,58 +910,97 @@ run_medium_explorers(Problem *prob, const Settings *stgs, PresolveStats *stats)
     return status;
 }
 
-static void populate_presolved_problem(Presolver *presolver)
+static bool populate_presolved_problem(Presolver *presolver)
 {
-    ProblemData *reduced_prob = presolver->reduced_prob;
+    PresolverImpl *impl = (PresolverImpl *) presolver;
     Constraints *constraints = presolver->prob->constraints;
-    Matrix *A = constraints->A;
-    reduced_prob->m = A->m;
-    reduced_prob->n = A->n;
-    reduced_prob->nnz = A->nnz;
-    reduced_prob->Ax = A->x;
-    reduced_prob->Ai = A->i;
-    reduced_prob->rhs = constraints->rhs;
-    reduced_prob->lhs = constraints->lhs;
-    reduced_prob->c = presolver->prob->obj->c;
-    reduced_prob->obj_offset = presolver->prob->obj->offset;
-    reduced_prob->cones = constraints->cones;
-    reduced_prob->n_cones = constraints->n_cones;
+    const Matrix *A = constraints->A;
+    const Matrix *P = presolver->prob->obj->P;
+    if ((!impl->wide && A->nnz > (size_t) INT_MAX) ||
+        (P && P->nnz > (size_t) INT_MAX))
+        return false;
 
-    /* The arrays of 'reduced_prob' are const for the user, so the ones the
-       presolver allocates here are filled through local pointers. */
-    double *lbs = (double *) malloc(A->n * sizeof(double));
-    double *ubs = (double *) malloc(A->n * sizeof(double));
-    for (int i = 0; i < A->n; i++)
+    double *lbs = (double *) ps_malloc(MAX(A->n, 1), sizeof(double));
+    double *ubs = (double *) ps_malloc(MAX(A->n, 1), sizeof(double));
+    int64_t *Ap64 =
+        impl->wide ? (int64_t *) ps_malloc(A->m + 1, sizeof(int64_t)) : NULL;
+    int *Ap = impl->wide ? NULL : (int *) ps_malloc(A->m + 1, sizeof(int));
+    int *Pp = P ? (int *) ps_malloc(P->m + 1, sizeof(int)) : NULL;
+    if (!lbs || !ubs || (!Ap && !Ap64) || (P && !Pp))
+    {
+        free(lbs);
+        free(ubs);
+        free(Ap64);
+        free(Ap);
+        free(Pp);
+        return false;
+    }
+    for (size_t i = 0; i < A->n; ++i)
     {
         lbs[i] = constraints->bounds[i].lb;
         ubs[i] = constraints->bounds[i].ub;
     }
-    reduced_prob->lbs = lbs;
-    reduced_prob->ubs = ubs;
+    for (size_t i = 0; i <= A->m; ++i)
+    {
+        if (Ap64)
+            Ap64[i] = A->p[i].start;
+        else
+            Ap[i] = (int) A->p[i].start;
+    }
+    if (P)
+    {
+        assert(P->m == A->n && P->n == A->n);
+        for (size_t i = 0; i <= P->m; ++i) Pp[i] = (int) P->p[i].start;
+    }
 
-    int *Ap = (int *) malloc((A->m + 1) * sizeof(int));
-    for (int i = 0; i < A->m + 1; i++)
+    if (Ap64)
     {
-        Ap[i] = A->p[i].start;
+        impl->reduced64 =
+            (ProblemData64){.m = A->m,
+                            .n = A->n,
+                            .nnz = (int64_t) A->nnz,
+                            .Ax = A->x,
+                            .Ai = A->i,
+                            .Ap = Ap64,
+                            .lhs = constraints->lhs,
+                            .rhs = constraints->rhs,
+                            .lbs = lbs,
+                            .ubs = ubs,
+                            .c = presolver->prob->obj->c,
+                            .obj_offset = presolver->prob->obj->offset};
     }
-    reduced_prob->Ap = Ap;
+    else
+    {
+        *presolver->reduced_prob =
+            (ProblemData){.m = A->m,
+                          .n = A->n,
+                          .nnz = A->nnz,
+                          .Ax = A->x,
+                          .Ai = A->i,
+                          .Ap = Ap,
+                          .lhs = constraints->lhs,
+                          .rhs = constraints->rhs,
+                          .lbs = lbs,
+                          .ubs = ubs,
+                          .c = presolver->prob->obj->c,
+                          .obj_offset = presolver->prob->obj->offset,
+                          .cones = constraints->cones,
+                          .n_cones = constraints->n_cones,
+                          .Px = P ? P->x : NULL,
+                          .Pi = P ? P->i : NULL,
+                          .Pp = Pp,
+                          .Pnnz = P ? P->nnz : 0};
+    }
+    return true;
+}
 
-    /* For an LP the arrays of P stay NULL and Pnnz stays 0. */
-    const Matrix *P = presolver->prob->obj->P;
-    if (P == NULL)
-    {
-        return;
-    }
-    assert(P->m == A->n && P->n == A->n);
-    reduced_prob->Px = P->x;
-    reduced_prob->Pi = P->i;
-    reduced_prob->Pnnz = P->nnz;
-    int *Pp = (int *) malloc((P->m + 1) * sizeof(int));
-    for (int i = 0; i < P->m + 1; i++)
-    {
-        Pp[i] = P->p[i].start;
-    }
-    reduced_prob->Pp = Pp;
+static void clear_reduced_problem64(Presolver *presolver)
+{
+    PresolverImpl *impl = (PresolverImpl *) presolver;
+    free((void *) impl->reduced64.Ap);
+    free((void *) impl->reduced64.lbs);
+    free((void *) impl->reduced64.ubs);
+    impl->reduced64 = (ProblemData64){0};
 }
 
 /* Frees the arrays of the reduced problem that the presolver allocated in
@@ -1062,7 +1185,11 @@ PresolveStatus run_presolver(Presolver *presolver)
             ? A->m - (size_t) prob->constraints->cones[0].start
             : 0;
     DEBUG(run_debugger_stats_consistency_check(stats));
-    populate_presolved_problem(presolver);
+    if (!populate_presolved_problem(presolver))
+    {
+        free_presolve_scratch(prob);
+        return PSLP_OUT_OF_MEMORY;
+    }
 
     free_presolve_scratch(prob);
 
@@ -1083,7 +1210,8 @@ void free_presolver_reduced_problem(Presolver *presolver)
     // 'Ap' is non-null when 'run_presolver' has populated the reduced problem.
     // Bailing out here keeps this function safe to call before a successful
     // presolve.
-    if (!presolver || !presolver->reduced_prob || !presolver->reduced_prob->Ap)
+    if (!presolver || (!get_reduced_problem64(presolver) &&
+                       (!presolver->reduced_prob || !presolver->reduced_prob->Ap)))
     {
         return;
     }
@@ -1114,16 +1242,20 @@ void free_presolver_reduced_problem(Presolver *presolver)
         }
     }
 
-    reduced_prob->Ax = NULL;
-    reduced_prob->Ai = NULL;
-    reduced_prob->lhs = NULL;
-    reduced_prob->rhs = NULL;
-    reduced_prob->c = NULL;
-    reduced_prob->Px = NULL;
-    reduced_prob->Pi = NULL;
-    reduced_prob->cones = NULL;
-    reduced_prob->n_cones = 0;
-    free_reduced_problem_arrays(reduced_prob);
+    clear_reduced_problem64(presolver);
+    if (reduced_prob)
+    {
+        reduced_prob->Ax = NULL;
+        reduced_prob->Ai = NULL;
+        reduced_prob->lhs = NULL;
+        reduced_prob->rhs = NULL;
+        reduced_prob->c = NULL;
+        reduced_prob->Px = NULL;
+        reduced_prob->Pi = NULL;
+        reduced_prob->cones = NULL;
+        reduced_prob->n_cones = 0;
+        free_reduced_problem_arrays(reduced_prob);
+    }
 }
 
 /* Allocates presolver->sol on the first postsolve call. Returns false if the
@@ -1185,20 +1317,18 @@ bool postsolve(Presolver *presolver, const double *x, const double *y,
     return true;
 }
 
-static void compute_primal_infeas_ray_z(double *z, const double *Ax, const int *Ai,
-                                        const int *Ap, const double *y,
-                                        size_t n_rows, size_t n_cols)
+static void compute_primal_infeas_ray_z(double *z, const Matrix *A, const double *y)
 {
-    for (size_t j = 0; j < n_cols; ++j)
+    for (size_t j = 0; j < A->n; ++j)
     {
         z[j] = 0.0;
     }
 
-    for (size_t i = 0; i < n_rows; ++i)
+    for (size_t i = 0; i < A->m; ++i)
     {
-        for (int p = Ap[i]; p < Ap[i + 1]; ++p)
+        for (int64_t p = A->p[i].start; p < A->p[i].end; ++p)
         {
-            z[Ai[p]] -= Ax[p] * y[i];
+            z[A->i[p]] -= A->x[p] * y[i];
         }
     }
 }
@@ -1213,7 +1343,6 @@ bool postsolve_primal_infeas_ray(Presolver *presolver, const double *y,
     const ProblemData *reduced_prob = presolver->reduced_prob;
     size_t len_z = MAX((size_t) 1, stats->n_cols_reduced);
     double *z;
-    assert(reduced_prob != NULL);
     if (data->work->fold_maps)
     {
         PSLP_FAIL_MSG(presolver->stgs, "postsolve_primal_infeas_ray is not "
@@ -1227,7 +1356,7 @@ bool postsolve_primal_infeas_ray(Presolver *presolver, const double *y,
                       "supported for problems with cone blocks yet");
         return false;
     }
-    if (!reduced_prob || !reduced_prob->Ax)
+    if (!get_reduced_problem64(presolver) && (!reduced_prob || !reduced_prob->Ax))
     {
         // The reduced constraint matrix was released by
         // 'free_presolver_reduced_problem', so the ray cannot be recovered.
@@ -1249,9 +1378,7 @@ bool postsolve_primal_infeas_ray(Presolver *presolver, const double *y,
     }
 
     clock_gettime(CLOCK_MONOTONIC, &timer.start);
-    compute_primal_infeas_ray_z(z, reduced_prob->Ax, reduced_prob->Ai,
-                                reduced_prob->Ap, y, stats->n_rows_reduced,
-                                stats->n_cols_reduced);
+    compute_primal_infeas_ray_z(z, presolver->prob->constraints->A, y);
     postsolver_update(postsolve_info, stats->n_cols_reduced, stats->n_rows_reduced,
                       data->work->mappings->cols, data->work->mappings->rows);
     postsolver_run_primal_infeas_ray(postsolve_info, sol, y, z);
@@ -1280,7 +1407,6 @@ bool postsolve_dual_infeas_ray(Presolver *presolver, const double *x, double *x_
     PresolveStats *stats = presolver->stats;
     State *data = presolver->prob->constraints->state;
     PostsolveInfo *postsolve_info = data->postsolve_info;
-    assert(presolver->reduced_prob != NULL);
     if (data->work->fold_maps)
     {
         PSLP_FAIL_MSG(presolver->stgs, "postsolve_dual_infeas_ray is not "
@@ -1325,6 +1451,7 @@ void free_presolver(Presolver *presolver)
         return;
     }
 
+    clear_reduced_problem64(presolver);
     free_problem(presolver->prob);
     PS_FREE(presolver->stats);
 
@@ -1336,5 +1463,5 @@ void free_presolver(Presolver *presolver)
 
     free_solution(presolver->sol);
 
-    PS_FREE(presolver);
+    free((PresolverImpl *) presolver);
 }

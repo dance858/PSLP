@@ -252,7 +252,8 @@ static void retrieve_sub_col_dual_ray(Solution *sol, int k, const int *cols,
 
 static void retrieve_fix_col_inf_dual_ray(Solution *sol, const FixedColInfRecord *r)
 {
-    int i, j, pos;
+    int i, j;
+    int64_t pos;
     double coeff = 0;
     double val, side;
     int n_rows = r->n_rows;
@@ -342,18 +343,18 @@ void postsolver_run_primal_infeas_ray(const PostsolveInfo *info, Solution *sol,
 {
     const int *col_map = info->col_map;
     const int *row_map = info->row_map;
-    int n_reductions = (int) info->type->len;
+    int64_t n_reductions = (int64_t) info->type->len;
     ReductionType *reductions = info->type->data;
     const int *indices = info->indices->data;
     const double *vals = info->vals->data;
-    const int *starts = info->starts->data;
-    assert(n_reductions == info->starts->len - 1);
+    const int64_t *starts = info->starts->data;
+    assert(n_reductions == (int64_t) info->starts->len - 1);
     ReductionType type;
-    int start, len;
+    int64_t start, len;
 
     copy_reduced_primal_ray_to_orginal(sol, y, z, col_map, row_map);
 
-    for (int i = n_reductions - 1; i >= 0; --i)
+    for (int64_t i = n_reductions - 1; i >= 0; --i)
     {
         type = reductions[i];
         start = starts[i];
@@ -422,7 +423,7 @@ void postsolver_run_primal_infeas_ray(const PostsolveInfo *info, Solution *sol,
             BoundChangeTheRowRecord row =
                 decode_bound_change_the_row(indices + start, vals + start, len);
             int bound_changes_processed = 0;
-            int j = i - 1;
+            int64_t j = i - 1;
 
             while (bound_changes_processed < row.num_of_bound_changes)
             {
@@ -511,18 +512,18 @@ void postsolver_run_dual_infeas_ray(const PostsolveInfo *info, Solution *sol,
                                     const double *x)
 {
     const int *col_map = info->col_map;
-    int n_reductions = (int) info->type->len;
+    int64_t n_reductions = (int64_t) info->type->len;
     ReductionType *reductions = info->type->data;
     const int *indices = info->indices->data;
     const double *vals = info->vals->data;
-    const int *starts = info->starts->data;
-    assert(n_reductions == info->starts->len - 1);
+    const int64_t *starts = info->starts->data;
+    assert(n_reductions == (int64_t) info->starts->len - 1);
     ReductionType type;
-    int start, len;
+    int64_t start, len;
 
     copy_reduced_dual_ray_to_orginal(sol, x, col_map);
 
-    for (int i = n_reductions - 1; i >= 0; --i)
+    for (int64_t i = n_reductions - 1; i >= 0; --i)
     {
         type = reductions[i];
         start = starts[i];
@@ -583,7 +584,7 @@ void postsolver_run_dual_infeas_ray(const PostsolveInfo *info, Solution *sol,
             BoundChangeTheRowRecord row =
                 decode_bound_change_the_row(indices + start, vals + start, len);
             int bound_changes_processed = 0;
-            int j = i - 1;
+            int64_t j = i - 1;
 
             while (bound_changes_processed < row.num_of_bound_changes)
             {

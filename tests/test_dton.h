@@ -1174,7 +1174,7 @@ static char *test_dton_merge_relocate()
     const Matrix *AT = constraints->AT;
     DtonWorkspace *dton_work = constraints->state->work->dton;
     size_t old_alloc = AT->n_alloc;
-    int old_start_x2 = AT->p[2].start;
+    int64_t old_start_x2 = AT->p[2].start;
 
     remove_dton_eq_rows(ps->prob);
 
@@ -1230,7 +1230,7 @@ static char *test_dton_merge_shrink()
     Constraints *constraints = ps->prob->constraints;
     const Matrix *AT = constraints->AT;
     DtonWorkspace *dton_work = constraints->state->work->dton;
-    int old_start = AT->p[0].start;
+    int64_t old_start = AT->p[0].start;
 
     remove_dton_eq_rows(ps->prob);
 
@@ -1576,7 +1576,7 @@ static char *test_dton_long_row_sweep()
     mu_assert("merge path taken", cs->state->work->dton->merge_round);
 
     // r0: columns [0, L-K-1) all present, in order
-    int start = A->p[0].start;
+    int64_t start = A->p[0].start;
     int len = cs->state->row_sizes[0];
     mu_assert("r0 length", len == L - K - 1);
     for (int j = 0; j < len; ++j)
@@ -1594,7 +1594,7 @@ static char *test_dton_long_row_sweep()
         int h = 2 * i + 1, s = L - 1 - i;
         mu_assert("source inactive", HAS_TAG(cs->col_tags[s], C_TAG_INACTIVE));
         mu_assert("hole size", cs->state->col_sizes[h] == 2);
-        int at = cs->AT->p[h].start;
+        int64_t at = cs->AT->p[h].start;
         mu_assert("hole column", cs->AT->i[at] == 0 && cs->AT->x[at] == -0.5 &&
                                      cs->AT->i[at + 1] == lp.m - 1 &&
                                      cs->AT->x[at + 1] == 1.0);
@@ -2272,7 +2272,7 @@ static char *test_dton_cascade_lands_outside()
     mu_assert("r1 active tripleton",
               !HAS_TAG(constraints->row_tags[1], R_TAG_INACTIVE) &&
                   constraints->state->row_sizes[1] == 3);
-    int start = A->p[1].start;
+    int64_t start = A->p[1].start;
     mu_assert("r1 is -x1 + x2 + x3 = 1",
               A->i[start] == 1 && A->x[start] == -1.0 && A->i[start + 1] == 2 &&
                   A->i[start + 2] == 3 && constraints->rhs[1] == 1.0 &&

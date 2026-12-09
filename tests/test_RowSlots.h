@@ -66,6 +66,29 @@ static char *test_rowslots_init()
     return 0;
 }
 
+/* One empty row occupies a slot beyond INT_MAX. The tail is full, so
+   inserting a coefficient must fail before touching the backing arrays. */
+static char *test_rowslots_wide_tail()
+{
+    const int64_t start = (int64_t) INT_MAX + 1;
+    RowRange ranges[] = {{start, start}, {start + 3, start + 3}};
+    Matrix M = {.m = 1, .n = 4, .n_alloc = (size_t) (start + 3), .p = ranges};
+    int cap[1];
+    RowSlots slots = {.cap = cap};
+    row_slots_init(&slots, &M);
+    mu_assert("wide tail", slots.tail_base == start + 3 &&
+                               slots.tail_next == start + 3 && cap[0] == 3);
+
+    int col = 1;
+    double value = 1.0;
+    mu_assert("full wide tail",
+              !matrix_update_row(&M, &slots, 0, &col, &value, 1, NULL, 0));
+    mu_assert("row and cursor preserved",
+              ranges[0].start == start && ranges[0].end == start &&
+                  slots.tail_next == start + 3 && M.nnz == 0);
+    return 0;
+}
+
 /* Row 0: overwrite column 0, insert column 1, column 2 dropped by its tag. The
    result has two entries and fits the slot. */
 static char *test_rowslots_in_place()
@@ -207,6 +230,7 @@ static char *test_rowslots_no_tags()
 static const char *all_tests_rowslots()
 {
     mu_run_test(test_rowslots_init, counter_rowslots);
+    mu_run_test(test_rowslots_wide_tail, counter_rowslots);
     mu_run_test(test_rowslots_in_place, counter_rowslots);
     mu_run_test(test_rowslots_delete, counter_rowslots);
     mu_run_test(test_rowslots_move_to_tail, counter_rowslots);

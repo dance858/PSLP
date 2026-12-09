@@ -3,6 +3,7 @@
 #include "Matrix.h"
 #include "Numerics.h"
 #include "minunit.h"
+#include <inttypes.h>
 #include <stdio.h>
 
 void init_bounds(Bound *bounds, double low_b, double upp_b, int len)
@@ -20,8 +21,8 @@ bool check_row_starts(const Matrix *A, const int *row_starts_correct)
     {
         if (A->p[i].start != row_starts_correct[i])
         {
-            printf("error, row_starts not equal at %d: %d != %d\n", i, A->p[i].start,
-                   row_starts_correct[i]);
+            printf("error, row_starts not equal at %d: %" PRId64 " != %d\n", i,
+                   A->p[i].start, row_starts_correct[i]);
             return false;
         }
     }
@@ -34,8 +35,8 @@ bool check_row_ends(const Matrix *A, const int *row_ends_correct)
     {
         if (A->p[i].end != row_ends_correct[i])
         {
-            printf("error, row_ends not equal at %d: %d != %d\n", i, A->p[i].end,
-                   row_ends_correct[i]);
+            printf("error, row_ends not equal at %d: %" PRId64 " != %d\n", i,
+                   A->p[i].end, row_ends_correct[i]);
             return false;
         }
     }
@@ -66,7 +67,7 @@ bool check_row_sizes(const Matrix *A, const int *row_sizes)
 {
     for (int i = 0; i < A->m; i++)
     {
-        int row_size = A->p[i].end - A->p[i].start;
+        int row_size = row_range_length(A->p[i]);
         if (row_size != row_sizes[i])
         {
             return false;
@@ -80,7 +81,7 @@ bool check_col_sizes(const Matrix *AT, const int *col_sizes)
 {
     for (int i = 0; i < AT->m; i++)
     {
-        int col_size = AT->p[i].end - AT->p[i].start;
+        int col_size = row_range_length(AT->p[i]);
         if (col_size != col_sizes[i])
         {
             return false;

@@ -73,8 +73,8 @@ typedef struct DtonSubsts
 typedef struct DtonTarget
 {
     int col;
-    int log_start;
-    int log_end;
+    int64_t log_start;
+    int64_t log_end;
 } DtonTarget;
 
 typedef struct DtonTargets
@@ -95,7 +95,7 @@ typedef struct DtonLog
 {
     int *row;
     double *val;
-    int cap;
+    int64_t cap;
 } DtonLog;
 
 /* Scratch for the doubleton eliminator (work->dton). Only 'AT_slots' persists

@@ -4,6 +4,7 @@
 #include "Constraints.h"
 #include "Debugger.h"
 #include "PSLP_API.h"
+#include "PSLP_sol.h"
 
 #include "Problem.h"
 #include "Workspace.h"
@@ -310,6 +311,79 @@ static char *test_06_presolver()
     return 0;
 }
 
+/* A fixed variable is removed and recovered after freeing the wide CSR. */
+static char *test_wide_presolve_and_postsolve()
+{
+    const double values[] = {1., 1.};
+    const int columns[] = {0, 1};
+    const int64_t offsets[] = {0, 2};
+    const double side[] = {3.};
+    const double lower[] = {1., 0.};
+    const double upper[] = {1., INF};
+    const double cost[] = {2., 1.};
+    ProblemData64 model = {.Ax = values,
+                           .Ai = columns,
+                           .Ap = offsets,
+                           .m = 1,
+                           .n = 2,
+                           .nnz = 2,
+                           .lhs = side,
+                           .rhs = side,
+                           .c = cost,
+                           .lbs = lower,
+                           .ubs = upper,
+                           .obj_offset = 7.};
+    Settings *settings = default_settings();
+    settings->verbose = false;
+    Presolver *wide = new_presolver_from_problem64(&model, settings);
+    mu_assert("wide input",
+              wide && !wide->reduced_prob && !get_reduced_problem64(wide));
+    free_presolver_reduced_problem(wide);
+    mu_assert("wide presolve", run_presolver(wide) == REDUCED);
+    const ProblemData64 *reduced = get_reduced_problem64(wide);
+    mu_assert("wide output", reduced && reduced->m == 0 && reduced->n == 0 &&
+                                 reduced->nnz == 0 && reduced->Ap[0] == 0);
+    mu_assert("objective offset", reduced->obj_offset == 11.);
+    free_presolver_reduced_problem(wide);
+    mu_assert("released view", !get_reduced_problem64(wide));
+    free_presolver_reduced_problem(wide);
+    const double empty[] = {0.};
+    mu_assert("wide postsolve", postsolve(wide, empty, empty, empty));
+    mu_assert("original solution", wide->sol->x[0] == 1. && wide->sol->x[1] == 2.);
+    free_presolver(wide);
+    free_settings(settings);
+    return 0;
+}
+
+static char *test_wide_presolve_rejects_invalid_csr()
+{
+    const double values[] = {1., 1.};
+    const int columns[] = {0, 0};
+    const int64_t offsets[] = {0, 2};
+    const double zeros[] = {0., 0.};
+    ProblemData64 model = {.Ax = values,
+                           .Ai = columns,
+                           .Ap = offsets,
+                           .m = 1,
+                           .n = 2,
+                           .nnz = 2,
+                           .lhs = zeros,
+                           .rhs = zeros,
+                           .c = zeros,
+                           .lbs = zeros,
+                           .ubs = zeros};
+    Settings *settings = default_settings();
+    mu_assert("duplicate column", !new_presolver_from_problem64(&model, settings));
+    model.nnz = INT64_MAX;
+    mu_assert("overflowing allocation",
+              !new_presolver_from_problem64(&model, settings));
+    model.nnz = (int64_t) INT_MAX + 1;
+    mu_assert("inconsistent wide terminal offset",
+              !new_presolver_from_problem64(&model, settings));
+    free_settings(settings);
+    return 0;
+}
+
 static const char *all_tests_presolver()
 {
     mu_run_test(test_00_presolver, counter_presolver);
@@ -319,6 +393,8 @@ static const char *all_tests_presolver()
     mu_run_test(test_04_presolver, counter_presolver);
     mu_run_test(test_05_presolver, counter_presolver);
     mu_run_test(test_06_presolver, counter_presolver);
+    mu_run_test(test_wide_presolve_and_postsolve, counter_presolver);
+    mu_run_test(test_wide_presolve_rejects_invalid_csr, counter_presolver);
     return 0;
 }
 

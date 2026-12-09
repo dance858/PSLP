@@ -19,7 +19,10 @@
 #ifndef SPARSE_LA_MATRIX_H
 #define SPARSE_LA_MATRIX_H
 
+#include <assert.h>
+#include <limits.h>
 #include <stdbool.h>
+#include <stdint.h>
 
 #include "debug_macros.h"
 #include "thread_pool.h"
@@ -28,9 +31,24 @@ struct RowView;
 
 typedef struct
 {
-    int start;
-    int end;
+    int64_t start;
+    int64_t end;
 } RowRange;
+
+/* A row has at most one entry per column, whose IDs fit in int. The
+   absolute positions of its first and last entries can be much larger. */
+static inline int row_range_length(RowRange range)
+{
+    int64_t length = range.end - range.start;
+    assert(length >= 0 && length <= INT_MAX);
+    return (int) length;
+}
+
+static inline int csr_row_length(CsrOffsets offsets, size_t row)
+{
+    return row_range_length(
+        (RowRange) {csr_offset(offsets, row), csr_offset(offsets, row + 1)});
+}
 
 // Sparse matrix in CSR format with an explicit range per row. The rows can be
 // stored in any order.
@@ -54,7 +72,7 @@ Matrix *matrix_new(const double *Ax, const int *Ai, const int *Ap, size_t n_rows
 /* Like matrix_new(), but the entries are copied and the explicit zeros
    dropped on the pool, in ranges of rows. The result equals that of
    matrix_new(). */
-Matrix *matrix_new_parallel(const double *Ax, const int *Ai, const int *Ap,
+Matrix *matrix_new_parallel(const double *Ax, const int *Ai, CsrOffsets offsets,
                             size_t n_rows, size_t n_cols, size_t nnz,
                             ThreadPool *pool);
 
