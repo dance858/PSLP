@@ -195,7 +195,7 @@ void fix_var_in_obj(Problem *prob, int col, double value)
         P->nnz -= 1;
     }
 
-    P->nnz -= (size_t) (end - start);
+    P->nnz -= end - start;
     P->p[col].end = start;
     P_row_sizes[col] = SIZE_INACTIVE_COL;
 }

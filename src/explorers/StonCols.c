@@ -34,8 +34,8 @@
    equality row is only implied free from above. */
 static void handle_impl_free_from_above_eq(RowView *row, int k, double Aik,
                                            double lb, double ub, ColTag *col_tag,
-                                           Activity *act, Lock *locks, size_t *A_nnz,
-                                           const Bound *bounds,
+                                           Activity *act, Lock *locks,
+                                           int64_t *A_nnz, const Bound *bounds,
                                            PostsolveInfo *postsolve_info, double ck)
 {
     /* dual postsolve. The row keeps its rhs (lhs = -inf) when Aik > 0 and its
@@ -126,8 +126,8 @@ static void handle_impl_free_from_above_eq(RowView *row, int k, double Aik,
    equality row is only implied free from below. */
 static void handle_impl_free_from_below_eq(RowView *row, int k, double Aik,
                                            double lb, double ub, ColTag *col_tag,
-                                           Activity *act, Lock *locks, size_t *A_nnz,
-                                           const Bound *bounds,
+                                           Activity *act, Lock *locks,
+                                           int64_t *A_nnz, const Bound *bounds,
                                            PostsolveInfo *postsolve_info, double ck)
 {
     /* dual postsolve. The row keeps its lhs (rhs = inf) when Aik > 0 and its
@@ -216,7 +216,7 @@ static PresolveStatus process_colston_eq(RowView *row, ColView *col, Problem *pr
                                          double Aik, bool impl_free_from_above,
                                          bool impl_free_from_below, Activity *act,
                                          Lock *locks, iVec *rows_to_delete,
-                                         size_t *A_nnz, const Bound *bounds,
+                                         int64_t *A_nnz, const Bound *bounds,
                                          iVec *ston_rows, iVec *dton_rows,
                                          PostsolveInfo *postsolve_info)
 {
@@ -311,7 +311,7 @@ static PresolveStatus process_colston_eq(RowView *row, ColView *col, Problem *pr
  */
 /*
 static void fix_col_ston(double val, double Aik, RowView *row, ColView *col,
-                         Activity *act, Objective *obj, size_t *A_nnz,
+                         Activity *act, Objective *obj, int64_t *A_nnz,
                          const Bound *bounds, PostsolveInfo *postsolve_info)
 {
     // remove coefficient from A (which removes the variable from A)
@@ -381,9 +381,9 @@ static void fix_col_ston(double val, double Aik, RowView *row, ColView *col,
 static inline PresolveStatus
 process_colston_ineq(RowView *row, ColView *col, Problem *prob, double Aik,
                      bool impl_free_from_above, bool impl_free_from_below,
-                     Activity *act, Lock *locks, iVec *rows_to_delete, size_t *A_nnz,
-                     const Bound *bounds, iVec *ston_rows, iVec *dton_rows,
-                     PostsolveInfo *postsolve_info)
+                     Activity *act, Lock *locks, iVec *rows_to_delete,
+                     int64_t *A_nnz, const Bound *bounds, iVec *ston_rows,
+                     iVec *dton_rows, PostsolveInfo *postsolve_info)
 {
     bool is_lhs_inf = HAS_TAG(*row->tag, R_TAG_LHS_INF);
     bool is_rhs_inf = HAS_TAG(*row->tag, R_TAG_RHS_INF);
@@ -561,7 +561,7 @@ static PresolveStatus remove_ston_cols__(Problem *prob, bool *rows_deleted)
     Constraints *constraints = prob->constraints;
     PostsolveInfo *postsolve_info = constraints->state->postsolve_info;
     const Matrix *A = constraints->A;
-    size_t *A_nnz = &(constraints->A->nnz);
+    int64_t *A_nnz = &(constraints->A->nnz);
     Matrix *AT = constraints->AT;
     RowTag *row_tags = constraints->row_tags;
     ColTag *col_tags = constraints->col_tags;

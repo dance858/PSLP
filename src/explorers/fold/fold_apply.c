@@ -210,7 +210,7 @@ FoldReason fold_apply(const Matrix *A, double *lhs, double *rhs, RowTag *row_tag
                       const FoldMaps *maps, Matrix **folded)
 {
     int n_rows = (int) A->m, n_cols = (int) A->n;
-    size_t nnz_max = 0;
+    int64_t nnz_max = 0;
     int max_len = 0, len, new_idx = 0;
     int64_t nnz = 0;
     Matrix *A_new;
@@ -225,7 +225,7 @@ FoldReason fold_apply(const Matrix *A, double *lhs, double *rhs, RowTag *row_tag
         if (maps->row_rep[row] == row)
         {
             len = row_range_length(A->p[row]);
-            nnz_max += (size_t) len;
+            nnz_max += len;
             max_len = MAX(max_len, len);
         }
     }
@@ -259,7 +259,7 @@ FoldReason fold_apply(const Matrix *A, double *lhs, double *rhs, RowTag *row_tag
     }
     A_new->p[new_idx].start = nnz;
     A_new->p[new_idx].end = nnz;
-    A_new->nnz = (size_t) nnz;
+    A_new->nnz = nnz;
     row_accumulator_free(acc);
 
     // ----------------------------------------------------------------------

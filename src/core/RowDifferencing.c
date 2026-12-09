@@ -343,7 +343,7 @@ static bool screen_candidates(DiffPass *pass, size_t n_lin_rows, size_t n_cols,
    the accepted pairs remove.
 
    Returns false when out of memory. */
-static bool count_and_filter(DiffPass *pass, size_t *nnz_removed)
+static bool count_and_filter(DiffPass *pass, int64_t *nnz_removed)
 {
     CsrOffsets offsets = pass->offsets;
     int *rows = pass->rd->rows->data;
@@ -377,7 +377,7 @@ static bool count_and_filter(DiffPass *pass, size_t *nnz_removed)
             continue;
         }
 
-        *nnz_removed += (size_t) (row_len - diff_len);
+        *nnz_removed += row_len - diff_len;
         rows[n_accepted] = row;
         parents[n_accepted] = parent;
         alphas[n_accepted] = alphas[k];
@@ -395,8 +395,8 @@ static bool count_and_filter(DiffPass *pass, size_t *nnz_removed)
    pair the unchanged rows since the previous pair, then the difference, and
    at the end the unchanged rows after the last pair. Returns NULL when out of
    memory. */
-static Matrix *build_matrix(DiffPass *pass, size_t n_rows, size_t n_cols, size_t nnz,
-                            size_t nnz_removed)
+static Matrix *build_matrix(DiffPass *pass, size_t n_rows, size_t n_cols,
+                            int64_t nnz, int64_t nnz_removed)
 {
     CsrOffsets offsets = pass->offsets;
     const int *rows = pass->rd->rows->data;
@@ -424,7 +424,7 @@ static Matrix *build_matrix(DiffPass *pass, size_t n_rows, size_t n_cols, size_t
         }
         A->p[row].end = csr_offset(offsets, (size_t) (row + 1)) - shift;
     }
-    A->p[n_rows].start = A->p[n_rows].end = (int64_t) (nnz - nnz_removed);
+    A->p[n_rows].start = A->p[n_rows].end = nnz - nnz_removed;
 
     pass->A = A;
     int first_unchanged = 0;
@@ -488,12 +488,12 @@ static RowDifferencing *row_differencing_new(void)
 
 Matrix *row_differencing_matrix_new(const double *Ax, const int *Ai,
                                     CsrOffsets offsets, size_t n_rows,
-                                    size_t n_lin_rows, size_t n_cols, size_t nnz,
+                                    size_t n_lin_rows, size_t n_cols, int64_t nnz,
                                     double *lhs, double *rhs, RowDifferencing **out)
 {
     *out = NULL;
     Matrix *A = NULL;
-    size_t nnz_removed = 0;
+    int64_t nnz_removed = 0;
 
     RowDifferencing *rd = row_differencing_new();
     if (!rd)

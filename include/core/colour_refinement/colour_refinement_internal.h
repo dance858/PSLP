@@ -211,7 +211,7 @@ struct ColourRefinement
     RefineSide *cols;
     RefineWorkspace *work;
     ThreadPool *pool;
-    size_t nnz;
+    int64_t nnz;
 };
 
 #endif // COLOUR_REFINEMENT_INTERNAL_H

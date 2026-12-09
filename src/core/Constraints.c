@@ -104,7 +104,7 @@ bool delete_inactive_rows_from_A(Constraints *constraints)
             continue;
         }
 
-        A->nnz -= (size_t) row_sizes[row];
+        A->nnz -= row_sizes[row];
         row_sizes[row] = SIZE_INACTIVE_ROW;
         is_rhs_inf = HAS_TAG(row_tags[row], R_TAG_RHS_INF);
         is_lhs_inf = HAS_TAG(row_tags[row], R_TAG_LHS_INF);
@@ -282,7 +282,7 @@ void delete_inactive_cols_from_A_and_AT(Constraints *constraints)
             case 0:
                 assert(!iVec_contains(empty_rows, row));
                 iVec_append(empty_rows, row);
-                A->nnz -= (size_t) row_range_length(row_r[row]);
+                A->nnz -= row_range_length(row_r[row]);
                 row_r[row].end = row_r[row].start;
                 break;
             case 1:
@@ -316,7 +316,7 @@ void delete_inactive_cols_from_A_and_AT(Constraints *constraints)
 
         // update end of row
         row_r[row].end -= shift;
-        A->nnz -= (size_t) shift;
+        A->nnz -= shift;
         assert(row_r[row].start + row_sizes[row] == row_r[row].end);
     }
 

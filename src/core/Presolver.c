@@ -52,6 +52,7 @@
 #include "iVec.h"
 #include "radix_sort.h"
 #include "thread_pool.h"
+#include <inttypes.h>
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -78,13 +79,13 @@ typedef struct
     bool wide;
 } PresolverImpl;
 
-static PresolveStats *init_stats(size_t n_rows, size_t n_cols, size_t nnz)
+static PresolveStats *init_stats(size_t n_rows, size_t n_cols, int64_t nnz)
 {
     PresolveStats *stats = (PresolveStats *) ps_calloc(1, sizeof(PresolveStats));
     RETURN_PTR_IF_NULL(stats, NULL);
     stats->n_rows_original = n_rows;
     stats->n_cols_original = n_cols;
-    stats->nnz_original = nnz;
+    stats->nnz_original = (size_t) nnz;
     stats->n_rows_folded = n_rows;
     stats->n_cols_folded = n_cols;
     return stats;
@@ -188,11 +189,11 @@ typedef struct
    INIT_NNZ_PER_CHUNK entries and a matrix of a few long lines is still
    split. */
 #define INIT_NNZ_PER_CHUNK 65536
-static int lines_per_chunk(size_t nnz, size_t n_lines, int max_lines)
+static int lines_per_chunk(int64_t nnz, size_t n_lines, int max_lines)
 {
-    size_t line_len = n_lines > 0 ? nnz / n_lines : 0;
-    size_t lines = INIT_NNZ_PER_CHUNK / (line_len + 1) + 1;
-    return lines < (size_t) max_lines ? (int) lines : max_lines;
+    int64_t line_len = n_lines > 0 ? nnz / (int64_t) n_lines : 0;
+    int64_t lines = INIT_NNZ_PER_CHUNK / (line_len + 1) + 1;
+    return lines < max_lines ? (int) lines : max_lines;
 }
 
 static void locks_activities_chunk(void *context, int chunk, int thread)
@@ -336,14 +337,13 @@ Presolver *new_presolver(const double *Ax, const int *Ai, const int *Ap, size_t 
     return new_presolver_from_problem(&problem, stgs);
 }
 
-static Presolver *new_presolver_impl(const ProblemData *problem, CsrOffsets offsets,
-                                     const Settings *stgs)
+static Presolver *new_presolver_impl(const ProblemData *problem, int64_t nnz,
+                                     CsrOffsets offsets, const Settings *stgs)
 {
     const double *Ax = problem->Ax;
     const int *Ai = problem->Ai;
     size_t m = problem->m;
     size_t n = problem->n;
-    size_t nnz = problem->nnz;
     const double *lhs = problem->lhs;
     const double *rhs = problem->rhs;
     const double *c = problem->c;
@@ -357,9 +357,8 @@ static Presolver *new_presolver_impl(const ProblemData *problem, CsrOffsets offs
     /* very basic validation */
     if (m > (size_t) INT_MAX || n > (size_t) INT_MAX ||
         m >= SIZE_MAX / sizeof(RowRange) || n >= SIZE_MAX / sizeof(RowRange) ||
-        nnz > SIZE_MAX / sizeof(double) ||
-        (!offsets.wide && nnz > (size_t) INT_MAX) || Pnnz > (size_t) INT_MAX ||
-        Pnnz > SIZE_MAX / sizeof(double) ||
+        nnz < 0 || (uint64_t) nnz > SIZE_MAX / sizeof(double) ||
+        Pnnz > (size_t) INT_MAX || Pnnz > SIZE_MAX / sizeof(double) ||
         (Pnnz > 0 && (Px == NULL || Pi == NULL || Pp == NULL)))
     {
         return NULL;
@@ -388,9 +387,9 @@ static Presolver *new_presolver_impl(const ProblemData *problem, CsrOffsets offs
     Work *work = NULL;
     Timer fold_timer;
     double fold_time = 0.0;
-    size_t nnz_stripped;
+    int64_t nnz_stripped;
     Timer row_differencing_timer;
-    size_t nnz_row_differencing = 0;
+    int64_t nnz_row_differencing = 0;
 
     //  ---------------------------------------------------------------------------
     //   Copy data and allocate memory. For an exact specification of the
@@ -439,7 +438,7 @@ static Presolver *new_presolver_impl(const ProblemData *problem, CsrOffsets offs
     // ---------------------------------------------------------------------------
     if (Pnnz > 0)
     {
-        P = matrix_new(Px, Pi, Pp, n_cols, n_cols, Pnnz);
+        P = matrix_new(Px, Pi, Pp, n_cols, n_cols, (int64_t) Pnnz);
         if (!P) goto cleanup;
         if (!matrix_is_symmetric(P)) goto cleanup;
         if (P->nnz == 0)
@@ -455,7 +454,8 @@ static Presolver *new_presolver_impl(const ProblemData *problem, CsrOffsets offs
         if (!P_row_sizes) goto cleanup;
         count_rows(P, P_row_sizes);
     }
-    size_t Pnnz_stripped = P ? P->nnz : 0; /* after explicit zeros are dropped */
+    size_t Pnnz_stripped =
+        P ? (size_t) P->nnz : 0; /* after explicit zeros are dropped */
     /* No fold of a QP or of a problem with cones. */
     bool lp_fold = stgs->lp_fold && P == NULL && n_cones == 0;
 
@@ -565,13 +565,13 @@ static Presolver *new_presolver_impl(const ProblemData *problem, CsrOffsets offs
     presolver->prob = new_problem(constraints, obj);
     if (!presolver->prob) goto cleanup;
     presolver->stats->nnz_removed_trivial =
-        nnz - nnz_row_differencing - nnz_stripped;
-    presolver->stats->nnz_removed_row_differencing = nnz_row_differencing;
+        (size_t) (nnz - nnz_row_differencing - nnz_stripped);
+    presolver->stats->nnz_removed_row_differencing = (size_t) nnz_row_differencing;
     presolver->stats->n_rows_differenced =
         work->row_differencing ? work->row_differencing->rows->len : 0;
     presolver->stats->time_row_differencing =
         GET_ELAPSED_SECONDS(row_differencing_timer);
-    presolver->stats->nnz_removed_lp_fold = nnz_stripped - A->nnz;
+    presolver->stats->nnz_removed_lp_fold = (size_t) (nnz_stripped - A->nnz);
     presolver->stats->n_rows_folded = A->m;
     presolver->stats->n_cols_folded = A->n;
     presolver->stats->Pnnz_original = Pnnz_stripped;
@@ -615,8 +615,9 @@ cleanup:
 Presolver *new_presolver_from_problem(const ProblemData *problem,
                                       const Settings *stgs)
 {
-    if (!problem || !stgs) return NULL;
-    return new_presolver_impl(problem, (CsrOffsets){.narrow = problem->Ap}, stgs);
+    if (!problem || !stgs || problem->nnz > (size_t) INT_MAX) return NULL;
+    return new_presolver_impl(problem, (int64_t) problem->nnz,
+                              (CsrOffsets){.narrow = problem->Ap}, stgs);
 }
 
 Presolver *new_presolver_from_problem64(const ProblemData64 *problem,
@@ -654,14 +655,14 @@ Presolver *new_presolver_from_problem64(const ProblemData64 *problem,
                           .Ai = problem->Ai,
                           .m = problem->m,
                           .n = problem->n,
-                          .nnz = (size_t) problem->nnz,
                           .lhs = problem->lhs,
                           .rhs = problem->rhs,
                           .c = problem->c,
                           .lbs = problem->lbs,
                           .ubs = problem->ubs,
                           .obj_offset = problem->obj_offset};
-    return new_presolver_impl(&common, (CsrOffsets){.wide = problem->Ap}, stgs);
+    return new_presolver_impl(&common, problem->nnz,
+                              (CsrOffsets){.wide = problem->Ap}, stgs);
 }
 
 const ProblemData64 *get_reduced_problem64(const Presolver *presolver)
@@ -677,10 +678,11 @@ const ProblemData64 *get_reduced_problem64(const Presolver *presolver)
      (1 - NNZ_REMOVED_CYCLE)%.
    3. A maximum time limit is reached.
 */
-static inline bool update_termination(size_t nnz_after_cycle,
-                                      size_t nnz_before_cycle, Complexity complexity,
-                                      PresolveStatus status, double max_time,
-                                      Timer outer_timer, bool verbose)
+static inline bool update_termination(int64_t nnz_after_cycle,
+                                      int64_t nnz_before_cycle,
+                                      Complexity complexity, PresolveStatus status,
+                                      double max_time, Timer outer_timer,
+                                      bool verbose)
 {
     if (HAS_STATUS(status, UNBNDORINFEAS))
     {
@@ -716,8 +718,8 @@ static inline bool update_termination(size_t nnz_after_cycle,
       fast.
 */
 static inline Complexity update_complexity(Complexity curr_complexity,
-                                           size_t nnz_before_phase,
-                                           size_t nnz_after_phase)
+                                           int64_t nnz_before_phase,
+                                           int64_t nnz_after_phase)
 {
     if (curr_complexity == FAST)
     {
@@ -830,8 +832,8 @@ run_medium_explorers(Problem *prob, const Settings *stgs, PresolveStats *stats)
     assert(prob->constraints->state->empty_rows->len == 0);
     assert(empty_cols_drained(prob));
     DEBUG(verify_no_duplicates_sort(prob->constraints->state->updated_activities));
-    size_t nnz_before;
-    size_t *nnz = &prob->constraints->A->nnz;
+    int64_t nnz_before;
+    int64_t *nnz = &prob->constraints->A->nnz;
     PresolveStatus status = UNCHANGED;
     Timer timer;
 
@@ -851,7 +853,7 @@ run_medium_explorers(Problem *prob, const Settings *stgs, PresolveStats *stats)
         status |= run_trivial_explorers(prob, stgs);
         assert(!(status & REDUCED));
         RETURN_IF_NOT_UNCHANGED(status);
-        stats->nnz_removed_primal_propagation += nnz_before - *nnz;
+        stats->nnz_removed_primal_propagation += (size_t) (nnz_before - *nnz);
     }
 
     if (stgs->parallel_rows)
@@ -868,7 +870,7 @@ run_medium_explorers(Problem *prob, const Settings *stgs, PresolveStats *stats)
         assert(prob->constraints->state->ston_rows->len == 0);
         assert(!(status & REDUCED));
         RETURN_IF_NOT_UNCHANGED(status);
-        stats->nnz_removed_parallel_rows += nnz_before - *nnz;
+        stats->nnz_removed_parallel_rows += (size_t) (nnz_before - *nnz);
     }
 
     if (stgs->parallel_cols)
@@ -888,7 +890,7 @@ run_medium_explorers(Problem *prob, const Settings *stgs, PresolveStats *stats)
         assert(prob->constraints->state->ston_rows->len == 0);
         assert(!(status & REDUCED));
         RETURN_IF_NOT_UNCHANGED(status);
-        stats->nnz_removed_parallel_cols += nnz_before - *nnz;
+        stats->nnz_removed_parallel_cols += (size_t) (nnz_before - *nnz);
     }
 
     if (prob->constraints->n_cones > 0)
@@ -904,7 +906,7 @@ run_medium_explorers(Problem *prob, const Settings *stgs, PresolveStats *stats)
         status |= run_trivial_explorers(prob, stgs);
         assert(!(status & REDUCED));
         RETURN_IF_NOT_UNCHANGED(status);
-        stats->nnz_removed_cones += nnz_before - *nnz;
+        stats->nnz_removed_cones += (size_t) (nnz_before - *nnz);
     }
 
     return status;
@@ -916,9 +918,7 @@ static bool populate_presolved_problem(Presolver *presolver)
     Constraints *constraints = presolver->prob->constraints;
     const Matrix *A = constraints->A;
     const Matrix *P = presolver->prob->obj->P;
-    if ((!impl->wide && A->nnz > (size_t) INT_MAX) ||
-        (P && P->nnz > (size_t) INT_MAX))
-        return false;
+    if ((!impl->wide && A->nnz > INT_MAX) || (P && P->nnz > INT_MAX)) return false;
 
     double *lbs = (double *) ps_malloc(MAX(A->n, 1), sizeof(double));
     double *ubs = (double *) ps_malloc(MAX(A->n, 1), sizeof(double));
@@ -958,7 +958,7 @@ static bool populate_presolved_problem(Presolver *presolver)
         impl->reduced64 =
             (ProblemData64){.m = A->m,
                             .n = A->n,
-                            .nnz = (int64_t) A->nnz,
+                            .nnz = A->nnz,
                             .Ax = A->x,
                             .Ai = A->i,
                             .Ap = Ap64,
@@ -974,7 +974,7 @@ static bool populate_presolved_problem(Presolver *presolver)
         *presolver->reduced_prob =
             (ProblemData){.m = A->m,
                           .n = A->n,
-                          .nnz = A->nnz,
+                          .nnz = (size_t) A->nnz,
                           .Ax = A->x,
                           .Ai = A->i,
                           .Ap = Ap,
@@ -989,7 +989,7 @@ static bool populate_presolved_problem(Presolver *presolver)
                           .Px = P ? P->x : NULL,
                           .Pi = P ? P->i : NULL,
                           .Pp = Pp,
-                          .Pnnz = P ? P->nnz : 0};
+                          .Pnnz = P ? (size_t) P->nnz : 0};
     }
     return true;
 }
@@ -1031,8 +1031,9 @@ static inline void print_start_message(const PresolveStats *stats)
 
 static inline void print_end_message(const Matrix *A, const PresolveStats *stats)
 {
-    printf("Presolved problem: %zu rows, %zu columns, %zu nnz, %zu nnz in P\n", A->m,
-           A->n, A->nnz, stats->Pnnz_reduced);
+    printf("Presolved problem: %zu rows, %zu columns, %" PRId64
+           " nnz, %zu nnz in P\n",
+           A->m, A->n, A->nnz, stats->Pnnz_reduced);
     printf("PSLP init, fold & run time : %.3f, %.3f, %.3f seconds\n",
            stats->time_init, stats->time_lp_fold, stats->time_presolve);
 }
@@ -1080,9 +1081,9 @@ static void free_presolve_scratch(Problem *prob)
 PresolveStatus run_presolver(Presolver *presolver)
 {
     Timer inner_timer, outer_timer;
-    size_t nnz_before_cycle, nnz_after_cycle;
-    size_t nnz_before_phase, nnz_after_phase;
-    size_t nnz_before_reduction;
+    int64_t nnz_before_cycle, nnz_after_cycle;
+    int64_t nnz_before_phase, nnz_after_phase;
+    int64_t nnz_before_reduction;
     Problem *prob = presolver->prob;
     PresolveStats *stats = presolver->stats;
     Matrix *A = presolver->prob->constraints->A;
@@ -1100,7 +1101,7 @@ PresolveStatus run_presolver(Presolver *presolver)
     // initial check for variables with closed bounds
     nnz_before_reduction = A->nnz;
     status = remove_variables_with_close_bounds(prob);
-    stats->nnz_removed_trivial += nnz_before_reduction - A->nnz;
+    stats->nnz_removed_trivial += (size_t) (nnz_before_reduction - A->nnz);
     terminate = (status != UNCHANGED);
 
     // ------------------------------------------------------------------------
@@ -1123,7 +1124,7 @@ PresolveStatus run_presolver(Presolver *presolver)
             break;
         }
 
-        stats->nnz_removed_trivial += nnz_before_reduction - A->nnz;
+        stats->nnz_removed_trivial += (size_t) (nnz_before_reduction - A->nnz);
         DEBUG(run_debugger_problem(prob, false));
         nnz_before_phase = A->nnz;
 
@@ -1133,7 +1134,7 @@ PresolveStatus run_presolver(Presolver *presolver)
             nnz_before_reduction = A->nnz;
             RUN_AND_TIME(run_fast_explorers, inner_timer,
                          stats->time_fast_reductions, status, prob, stgs, stats);
-            stats->nnz_removed_fast += nnz_before_reduction - A->nnz;
+            stats->nnz_removed_fast += (size_t) (nnz_before_reduction - A->nnz);
         }
         else if (curr_complexity == MEDIUM)
         {
@@ -1177,8 +1178,8 @@ PresolveStatus run_presolver(Presolver *presolver)
     DEBUG(run_debugger_problem(prob, true));
     stats->n_rows_reduced = A->m;
     stats->n_cols_reduced = A->n;
-    stats->nnz_reduced = A->nnz;
-    stats->Pnnz_reduced = prob->obj->P ? prob->obj->P->nnz : 0;
+    stats->nnz_reduced = (size_t) A->nnz;
+    stats->Pnnz_reduced = prob->obj->P ? (size_t) prob->obj->P->nnz : 0;
     stats->n_cones_reduced = prob->constraints->n_cones;
     stats->n_cone_rows_reduced =
         stats->n_cones_reduced > 0

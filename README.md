@@ -70,9 +70,11 @@ in that folder contain some trivial public data structures. The API consists of 
 
 For an LP with 64-bit CSR offsets, pass a `ProblemData64` to
 `new_presolver_from_problem64()` and read the reduced result through
-`get_reduced_problem64()`. Only the offsets and nonzero count are widened.
-The row and column dimensions must fit in `int`, and the column IDs remain
-`int`. The same presolve, postsolve, and cleanup functions apply.
+`get_reduced_problem64()`. CSR offsets and the matrix nonzero count use
+`int64_t` through presolve and postsolve. Row and column dimensions must fit
+in `int`, and column IDs are `int`. The same presolve, postsolve, and cleanup
+functions apply. The existing `ProblemData` and `PresolveStats` layouts retain
+their original field types for binary compatibility.
 
 In addition, `map_original_sol_to_reduced()` maps a primal-dual point of the
 original LP to the reduced LP, e.g. to warm start a solver on the reduced

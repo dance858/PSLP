@@ -300,8 +300,21 @@ static char *test_matrix_new_parallel()
     return 0;
 }
 
+static char *test_matrix_allocation_limits()
+{
+    mu_assert("negative nnz rejected", matrix_alloc(1, 1, -1) == NULL);
+    mu_assert("unallocatable nnz rejected", matrix_alloc(1, 1, INT64_MAX) == NULL);
+    Matrix *A = matrix_alloc(1, 1, 1);
+    mu_assert("allocate small matrix", A != NULL);
+    mu_assert("overflowing transpose capacity rejected",
+              transpose(A, NULL, SIZE_MAX) == NULL);
+    free_matrix(A);
+    return NULL;
+}
+
 static const char *all_tests_matrix()
 {
+    mu_run_test(test_matrix_allocation_limits, counter_matrix);
     mu_run_test(test_0_matrix, counter_matrix);
     mu_run_test(test_1_matrix, counter_matrix);
     mu_run_test(test_2_matrix, counter_matrix);

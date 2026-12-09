@@ -59,7 +59,7 @@ static inline void dton_log_push(DtonWorkspace *dton_work, int target_index, int
    'affected_nnz' is the number of entries in the eliminated columns and in the
    surviving columns they are mapped onto. */
 static bool dton_merge_pays_off(const DtonWorkspace *dton_work, double affected_nnz,
-                                size_t nnz)
+                                int64_t nnz)
 {
     /* rebuild when the round changes a large part of the matrix */
     bool rebuild = affected_nnz > dton_work->rebuild_frac * (double) nnz;
@@ -69,7 +69,7 @@ static bool dton_merge_pays_off(const DtonWorkspace *dton_work, double affected_
     {
         int64_t tail_len =
             dton_work->AT_slots.tail_next - dton_work->AT_slots.tail_base;
-        rebuild = rebuild || (size_t) tail_len > 2 * nnz;
+        rebuild = rebuild || tail_len > 2 * nnz;
     }
 
     return !rebuild;
@@ -117,7 +117,7 @@ static void dton_sweep_row_finish(Problem *prob, int row, int old_len, int new_l
     assert(new_len <= old_len);
     A->p[row].end = start + new_len;
     constraints->state->row_sizes[row] = new_len;
-    A->nnz -= (size_t) (old_len - new_len);
+    A->nnz -= old_len - new_len;
     DEBUG(ASSERT_INCREASING_I(A->i + start, (size_t) new_len););
     DEBUG(ASSERT_NO_ZEROS_D(A->x + start, (size_t) new_len););
 
@@ -307,7 +307,7 @@ void dton_apply(Problem *prob, DtonWorkspace *dton_work, int *deferred,
         int i = substs->recs[idx].owner;
         assert(row_sizes[i] >= 2 && !HAS_TAG(row_tags[i], R_TAG_INACTIVE));
         RESET_TAG(row_tags[i], R_TAG_INACTIVE);
-        A->nnz -= (size_t) row_sizes[i];
+        A->nnz -= row_sizes[i];
         row_sizes[i] = SIZE_INACTIVE_ROW;
         A->p[i].end = A->p[i].start;
     }

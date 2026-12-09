@@ -398,10 +398,11 @@ void verify_row_tags(const Constraints *constraints)
 
 static void verify_CSR_matrix(const Matrix *A, bool compressed)
 {
-    size_t i, nnz;
+    size_t i;
+    int64_t nnz;
     int64_t j;
 
-    PSLP_ASSERT(A->n_alloc >= A->nnz);
+    PSLP_ASSERT(A->nnz >= 0 && A->n_alloc >= (size_t) A->nnz);
 
     if (A->nnz > 0)
     {
@@ -432,7 +433,7 @@ static void verify_CSR_matrix(const Matrix *A, bool compressed)
             PSLP_ASSERT(A->x[j] != 0);
         }
 
-        nnz += (size_t) row_range_length(A->p[i]);
+        nnz += row_range_length(A->p[i]);
     }
 
     PSLP_ASSERT(nnz == A->nnz);

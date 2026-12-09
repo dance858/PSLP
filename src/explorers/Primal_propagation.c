@@ -875,7 +875,7 @@ PresolveStatus propagate_primal(Problem *prob, bool finite_bound_tightening)
     // perform at most one round of domain propagation on each constraint.
     // -------------------------------------------------------------------------
     PropCtx ctx = {finite_bound_tightening, false, 0,
-                   (size_t) PROP_RECOMPUTE_BUDGET * A->nnz, 0};
+                   (size_t) PROP_RECOMPUTE_BUDGET * (size_t) A->nnz, 0};
     ii = 0;
     while (ii < updated_activities->len)
     {

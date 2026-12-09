@@ -56,7 +56,7 @@ typedef struct Matrix
 {
     size_t m;
     size_t n;
-    size_t nnz;
+    int64_t nnz;
     size_t n_alloc;
 
     int *i;
@@ -67,13 +67,13 @@ typedef struct Matrix
 /* Constructs a matrix from CSR input (Ax, Ai, Ap); explicit zeros are
    dropped. */
 Matrix *matrix_new(const double *Ax, const int *Ai, const int *Ap, size_t n_rows,
-                   size_t n_cols, size_t nnz);
+                   size_t n_cols, int64_t nnz);
 
 /* Like matrix_new(), but the entries are copied and the explicit zeros
    dropped on the pool, in ranges of rows. The result equals that of
    matrix_new(). */
 Matrix *matrix_new_parallel(const double *Ax, const int *Ai, CsrOffsets offsets,
-                            size_t n_rows, size_t n_cols, size_t nnz,
+                            size_t n_rows, size_t n_cols, int64_t nnz,
                             ThreadPool *pool);
 
 /* True if A is square and exactly symmetric (A_kl and A_lk both present with
@@ -86,12 +86,12 @@ bool matrix_is_symmetric(const Matrix *A);
    it can run before a matrix is built. Not called by the presolver yet (see the
    input-validation issue); covered by test_Matrix.h. */
 bool matrix_valid_csr_input(const int *Ai, const int *Ap, size_t n_rows,
-                            size_t n_cols, size_t nnz);
+                            size_t n_cols, int64_t nnz);
 /* Drops the explicit zeros of a matrix whose rows are stored in index order. */
 void matrix_remove_explicit_zeros(Matrix *A);
 
 // Allocates a matrix with the given dimensions and room for nnz entries.
-Matrix *matrix_alloc(size_t n_rows, size_t n_cols, size_t nnz);
+Matrix *matrix_alloc(size_t n_rows, size_t n_cols, int64_t nnz);
 
 /* Allocates an empty n by n matrix where row k has room for one entry, at
    position k, so that a diagonal can be filled in without moving any row. */

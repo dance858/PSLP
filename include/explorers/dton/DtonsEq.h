@@ -21,14 +21,15 @@
 
 #include "PSLP_status.h"
 #include <stddef.h>
+#include <stdint.h>
 struct Problem;
 struct DtonWorkspace;
 
 /* Spare entries reserved after the rows of A transpose, where the eliminator
    relocates columns that grow. */
-static inline size_t dton_extra_memory(size_t nnz)
+static inline size_t dton_extra_memory(int64_t nnz)
 {
-    return nnz / 16 > 1024 ? nnz / 16 : 1024;
+    return (size_t) (nnz / 16 > 1024 ? nnz / 16 : 1024);
 }
 
 /* Allocates the eliminator's workspace (work->dton). Returns NULL if any

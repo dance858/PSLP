@@ -32,7 +32,7 @@ typedef struct RowDifferencing
     iVec *rows;    /* the rewritten rows, ascending */
     iVec *parents; /* parents[k] < rows[k] */
     iVec *alphas;  /* +1 or -1 */
-    size_t nnz_removed;
+    int64_t nnz_removed;
 } RowDifferencing;
 
 /* Builds the matrix of the presolver from CSR input with the rows differenced
@@ -42,7 +42,7 @@ typedef struct RowDifferencing
    failure: the caller then builds the matrix with matrix_new. */
 Matrix *row_differencing_matrix_new(const double *Ax, const int *Ai,
                                     CsrOffsets offsets, size_t n_rows,
-                                    size_t n_lin_rows, size_t n_cols, size_t nnz,
+                                    size_t n_lin_rows, size_t n_cols, int64_t nnz,
                                     double *lhs, double *rhs, RowDifferencing **out);
 
 /* y of the differenced rows -> y of the original rows, in place. */

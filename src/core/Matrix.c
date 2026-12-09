@@ -32,7 +32,7 @@
 #include <limits.h>
 
 /* forward declaration */
-static size_t remove_explicit_zeros(Matrix *A, int first, int last);
+static int64_t remove_explicit_zeros(Matrix *A, int first, int last);
 
 void matrix_remove_explicit_zeros(Matrix *A)
 {
@@ -40,13 +40,13 @@ void matrix_remove_explicit_zeros(Matrix *A)
 }
 
 Matrix *matrix_new(const double *Ax, const int *Ai, const int *Ap, size_t n_rows,
-                   size_t n_cols, size_t nnz)
+                   size_t n_cols, int64_t nnz)
 {
     Matrix *A = matrix_alloc(n_rows, n_cols, nnz);
     RETURN_PTR_IF_NULL(A, NULL);
 
-    memcpy(A->x, Ax, nnz * sizeof(double));
-    memcpy(A->i, Ai, nnz * sizeof(int));
+    memcpy(A->x, Ax, (size_t) nnz * sizeof(double));
+    memcpy(A->i, Ai, (size_t) nnz * sizeof(int));
 
     for (size_t i = 0; i < n_rows; ++i)
     {
@@ -72,7 +72,7 @@ typedef struct
     const int *Ai;
     CsrOffsets offsets;
     Matrix *A;
-    size_t n_zeros[MATRIX_NEW_MAX_CHUNKS];
+    int64_t n_zeros[MATRIX_NEW_MAX_CHUNKS];
     int row_bounds[MATRIX_NEW_MAX_CHUNKS + 1];
 } MatrixNewArgs;
 
@@ -100,15 +100,15 @@ static void matrix_new_chunk(void *context, int chunk, int thread)
 }
 
 Matrix *matrix_new_parallel(const double *Ax, const int *Ai, CsrOffsets offsets,
-                            size_t n_rows, size_t n_cols, size_t nnz,
+                            size_t n_rows, size_t n_cols, int64_t nnz,
                             ThreadPool *pool)
 {
     Matrix *A = matrix_alloc(n_rows, n_cols, nnz);
     RETURN_PTR_IF_NULL(A, NULL);
     MatrixNewArgs args = {Ax, Ai, offsets, A, {0}, {0}};
-    size_t chunks = nnz / MATRIX_NEW_NNZ_PER_CHUNK + 1;
-    chunks = MIN(chunks, (size_t) (8 * thread_pool_n_threads(pool)));
-    chunks = MIN(chunks, MAX(n_rows, 1));
+    int64_t chunks = nnz / MATRIX_NEW_NNZ_PER_CHUNK + 1;
+    chunks = MIN(chunks, 8 * thread_pool_n_threads(pool));
+    chunks = MIN(chunks, (int64_t) MAX(n_rows, 1));
     int n_chunks = (int) chunks;
     thread_pool_chunk_bounds_by_prefix(offsets, (int) n_rows, n_chunks,
                                        args.row_bounds);
@@ -122,9 +122,9 @@ Matrix *matrix_new_parallel(const double *Ax, const int *Ai, CsrOffsets offsets,
 }
 
 // needed for the transpose function
-Matrix *matrix_alloc(size_t n_rows, size_t n_cols, size_t nnz)
+Matrix *matrix_alloc(size_t n_rows, size_t n_cols, int64_t nnz)
 {
-    if (nnz > SIZE_MAX / sizeof(double) || nnz > (uint64_t) INT64_MAX ||
+    if (nnz < 0 || (uint64_t) nnz > SIZE_MAX / sizeof(double) ||
         n_rows > (size_t) INT_MAX || n_cols > (size_t) INT_MAX ||
         n_rows >= SIZE_MAX / sizeof(RowRange))
     {
@@ -136,7 +136,7 @@ Matrix *matrix_alloc(size_t n_rows, size_t n_cols, size_t nnz)
     A->m = n_rows;
     A->n = n_cols;
     A->nnz = nnz;
-    A->n_alloc = MAX(nnz, 1);
+    A->n_alloc = (size_t) MAX(nnz, 1);
 
 #ifdef TESTING
     A->i = (int *) ps_calloc(A->n_alloc, sizeof(int));
@@ -159,7 +159,7 @@ Matrix *matrix_alloc(size_t n_rows, size_t n_cols, size_t nnz)
 
 Matrix *matrix_alloc_diagonal(size_t n)
 {
-    Matrix *M = matrix_alloc(n, n, n);
+    Matrix *M = matrix_alloc(n, n, (int64_t) n);
     RETURN_PTR_IF_NULL(M, NULL);
 
     M->nnz = 0;
@@ -216,7 +216,7 @@ bool matrix_is_symmetric(const Matrix *A)
 }
 
 bool matrix_valid_csr_input(const int *Ai, const int *Ap, size_t n_rows,
-                            size_t n_cols, size_t nnz)
+                            size_t n_cols, int64_t nnz)
 {
     if (Ap[0] != 0)
     {
@@ -240,17 +240,17 @@ bool matrix_valid_csr_input(const int *Ai, const int *Ap, size_t n_rows,
         }
     }
 
-    return Ap[n_rows] >= 0 && (size_t) Ap[n_rows] == nnz;
+    return Ap[n_rows] >= 0 && Ap[n_rows] == nnz;
 }
 
 /* Drops the explicit zeros of the rows [first, last) and returns how many
    there were. Does not update A->nnz, so that ranges of rows can be handled
    on different threads. */
-static size_t remove_explicit_zeros(Matrix *A, int first, int last)
+static int64_t remove_explicit_zeros(Matrix *A, int first, int last)
 {
     int i, shift;
     int64_t j;
-    size_t n_zeros = 0;
+    int64_t n_zeros = 0;
     for (i = first; i < last; ++i)
     {
         shift = 0;
@@ -267,21 +267,14 @@ static size_t remove_explicit_zeros(Matrix *A, int first, int last)
             }
         }
         A->p[i].end -= shift;
-        n_zeros += (size_t) shift;
+        n_zeros += shift;
     }
     return n_zeros;
 }
 
 Matrix *transpose(const Matrix *A, int *work_n_cols, size_t tail)
 {
-    if (tail > SIZE_MAX - A->nnz)
-    {
-        return NULL;
-    }
-    Matrix *AT = matrix_alloc(A->n, A->m, A->nnz + tail);
-    RETURN_PTR_IF_NULL(AT, NULL);
-    transpose_into(A, AT, work_n_cols, NULL);
-    return AT;
+    return transpose_parallel(A, work_n_cols, tail, NULL);
 }
 
 static bool transpose_on_pool(const Matrix *A, Matrix *AT, int *work_n_cols,
@@ -289,7 +282,7 @@ static bool transpose_on_pool(const Matrix *A, Matrix *AT, int *work_n_cols,
 
 void transpose_into(const Matrix *A, Matrix *AT, int *work_n_cols, ThreadPool *pool)
 {
-    assert(AT->m == A->n && AT->n == A->m && AT->n_alloc >= A->nnz);
+    assert(AT->m == A->n && AT->n == A->m && AT->n_alloc >= (size_t) A->nnz);
     AT->nnz = A->nnz;
     if (transpose_on_pool(A, AT, work_n_cols, pool))
     {
@@ -459,11 +452,10 @@ static bool transpose_on_pool(const Matrix *A, Matrix *AT, int *work_n_cols,
 
     /* fill: column ranges with about the same number of entries each */
     col_bounds[0] = 0;
-    const size_t chunks = (size_t) n_chunks;
+    const int64_t chunks = n_chunks;
     for (int c = 1; c < n_chunks; ++c)
     {
-        const size_t target =
-            A->nnz / chunks * (size_t) c + A->nnz % chunks * (size_t) c / chunks;
+        const int64_t target = A->nnz / chunks * c + A->nnz % chunks * c / chunks;
         int lo = col_bounds[c - 1], hi = n_cols;
         while (lo < hi)
         {
@@ -487,11 +479,11 @@ static bool transpose_on_pool(const Matrix *A, Matrix *AT, int *work_n_cols,
 Matrix *transpose_parallel(const Matrix *A, int *work_n_cols, size_t tail,
                            ThreadPool *pool)
 {
-    if (tail > SIZE_MAX - A->nnz)
+    if ((uint64_t) tail > (uint64_t) (INT64_MAX - A->nnz))
     {
         return NULL;
     }
-    Matrix *AT = matrix_alloc(A->n, A->m, A->nnz + tail);
+    Matrix *AT = matrix_alloc(A->n, A->m, A->nnz + (int64_t) tail);
     RETURN_PTR_IF_NULL(AT, NULL);
     transpose_into(A, AT, work_n_cols, pool);
     return AT;
@@ -631,7 +623,7 @@ Matrix *random_matrix_new(size_t n_rows, size_t n_cols, double density)
     // Initialize random number generator
     srand(1);
 
-    size_t nnz_count = 0; // Counter for nonzero elements
+    int64_t nnz_count = 0; // Counter for nonzero elements
     Ap[0] = 0;
 
     for (size_t i = 0; i < n_rows; ++i)
@@ -643,7 +635,7 @@ Matrix *random_matrix_new(size_t n_rows, size_t n_cols, double density)
         {
             if ((double) rand() / RAND_MAX < density)
             {
-                if (nnz_count >= n_alloc_nnz)
+                if ((uint64_t) nnz_count >= n_alloc_nnz)
                 {
                     break;
                 }
@@ -687,7 +679,7 @@ void replace_row_A(Matrix *A, int row, double ratio, double *new_vals, int *cols
         A->x[old_start + i] = ratio * new_vals[i];
         A->i[old_start + i] = cols_new[i];
     }
-    A->nnz = (size_t) (total + delta);
+    A->nnz = total + delta;
     A->p[row].end = old_start + new_len;
     for (size_t r = (size_t) row + 1; r <= A->m; ++r)
     {

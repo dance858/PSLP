@@ -104,6 +104,6 @@ bool matrix_update_row(Matrix *M, RowSlots *slots, int row, const int *cols,
     }
     M->p[row].start = merged_start;
     M->p[row].end = merged_start + len;
-    M->nnz = M->nnz + (size_t) len - (size_t) (old_end - start);
+    M->nnz = M->nnz + len - (old_end - start);
     return true;
 }
