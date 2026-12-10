@@ -25,6 +25,7 @@
 #include "dVec.h"
 #include "debug_macros.h"
 #include "glbopts.h"
+#include "i64Vec.h"
 #include "iVec.h"
 #include "u16Vec.h"
 #include <PSLP_warnings.h>
@@ -346,10 +347,11 @@ void postsolver_run_primal_infeas_ray(const PostsolveInfo *info, Solution *sol,
     ReductionType *reductions = info->type->data;
     const int *indices = info->indices->data;
     const double *vals = info->vals->data;
-    const int *starts = info->starts->data;
+    const int64_t *starts = info->starts->data;
     assert(n_reductions == info->starts->len - 1);
     ReductionType type;
-    int start, len;
+    int64_t start;
+    int len;
 
     copy_reduced_primal_ray_to_orginal(sol, y, z, col_map, row_map);
 
@@ -357,7 +359,7 @@ void postsolver_run_primal_infeas_ray(const PostsolveInfo *info, Solution *sol,
     {
         type = reductions[i];
         start = starts[i];
-        len = starts[i + 1] - start;
+        len = (int) (starts[i + 1] - start);
 
         if (type == FIXED_COL)
         {
@@ -428,7 +430,7 @@ void postsolver_run_primal_infeas_ray(const PostsolveInfo *info, Solution *sol,
             {
                 type = reductions[j];
                 start = starts[j];
-                len = starts[j + 1] - start;
+                len = (int) (starts[j + 1] - start);
                 assert(type == BOUND_CHANGE_NO_ROW || type == FIXED_COL);
 
                 if (type == FIXED_COL)
@@ -515,10 +517,11 @@ void postsolver_run_dual_infeas_ray(const PostsolveInfo *info, Solution *sol,
     ReductionType *reductions = info->type->data;
     const int *indices = info->indices->data;
     const double *vals = info->vals->data;
-    const int *starts = info->starts->data;
+    const int64_t *starts = info->starts->data;
     assert(n_reductions == info->starts->len - 1);
     ReductionType type;
-    int start, len;
+    int64_t start;
+    int len;
 
     copy_reduced_dual_ray_to_orginal(sol, x, col_map);
 
@@ -526,7 +529,7 @@ void postsolver_run_dual_infeas_ray(const PostsolveInfo *info, Solution *sol,
     {
         type = reductions[i];
         start = starts[i];
-        len = starts[i + 1] - start;
+        len = (int) (starts[i + 1] - start);
 
         if (type == FIXED_COL)
         {
@@ -589,7 +592,7 @@ void postsolver_run_dual_infeas_ray(const PostsolveInfo *info, Solution *sol,
             {
                 type = reductions[j];
                 start = starts[j];
-                len = starts[j + 1] - start;
+                len = (int) (starts[j + 1] - start);
                 assert(type == BOUND_CHANGE_NO_ROW || type == FIXED_COL);
 
                 if (type == FIXED_COL)

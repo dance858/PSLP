@@ -36,6 +36,7 @@
 #include "dVec.h"
 #include "fold_postsolve.h"
 #include "glbopts.h"
+#include "i64Vec.h"
 #include "iVec.h"
 #include "u16Vec.h"
 #include <assert.h>
@@ -52,7 +53,7 @@ void postsolver_map_to_reduced(const PostsolveInfo *info, const int *col_map,
     const ReductionType *reductions = info->type->data;
     const int *indices = info->indices->data;
     const double *vals = info->vals->data;
-    const int *starts = info->starts->data;
+    const int64_t *starts = info->starts->data;
     bool map_primal = (x_red != NULL);
     bool map_dual = (y_red != NULL);
     assert(n_reductions == (int) info->starts->len - 1);
@@ -80,8 +81,8 @@ void postsolver_map_to_reduced(const PostsolveInfo *info, const int *col_map,
     for (int t = 0; t < n_reductions; ++t)
     {
         ReductionType type = reductions[t];
-        int start = starts[t];
-        int len = starts[t + 1] - start;
+        int64_t start = starts[t];
+        int len = (int) (starts[t + 1] - start);
 
         if (type == PARALLEL_COL)
         {
