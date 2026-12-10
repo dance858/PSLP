@@ -431,7 +431,7 @@ static void verify_CSR_matrix(const Matrix *A, bool compressed)
             PSLP_ASSERT(A->x[j] != 0);
         }
 
-        nnz += (size_t) (A->p[i].end - A->p[i].start);
+        nnz += (size_t) row_range_length(A->p[i]);
     }
 
     PSLP_ASSERT(nnz == A->nnz);
@@ -551,7 +551,7 @@ void verify_P(const Problem *prob, bool compressed)
             continue;
         }
 
-        PSLP_ASSERT(P_row_sizes[k] == P->p[k].end - P->p[k].start);
+        PSLP_ASSERT(P_row_sizes[k] == row_range_length(P->p[k]));
         for (j = P->p[k].start; j < P->p[k].end; ++j)
         {
             PSLP_ASSERT(!HAS_TAG(col_tags[P->i[j]], C_TAG_INACTIVE));
@@ -666,7 +666,7 @@ void verify_row_and_col_sizes(const Constraints *constraints)
         }
         else
         {
-            PSLP_ASSERT(row_sizes[i] == A->p[i].end - A->p[i].start);
+            PSLP_ASSERT(row_sizes[i] == row_range_length(A->p[i]));
         }
 
         if (row_sizes[i] == SIZE_INACTIVE_ROW)
@@ -695,7 +695,7 @@ void verify_row_and_col_sizes(const Constraints *constraints)
         }
         else
         {
-            PSLP_ASSERT(col_sizes[i] == AT->p[i].end - AT->p[i].start);
+            PSLP_ASSERT(col_sizes[i] == row_range_length(AT->p[i]));
         }
 
         if (col_sizes[i] == SIZE_INACTIVE_COL)
@@ -845,8 +845,7 @@ void verify_activities(const Constraints *constraints)
     {
         verify_activity(constraints->col_tags, constraints->bounds, activities[i],
                         row_tags[i], cols + row_ranges[i].start,
-                        vals + row_ranges[i].start,
-                        row_ranges[i].end - row_ranges[i].start);
+                        vals + row_ranges[i].start, row_range_length(row_ranges[i]));
     }
 }
 
@@ -854,7 +853,7 @@ void ASSERT_NO_ACTIVE_STON_ROWS(const Matrix *A, const RowTag *row_tags)
 {
     for (int i = 0; i < A->m; ++i)
     {
-        PSLP_ASSERT(A->p[i].end - A->p[i].start != 1 ||
+        PSLP_ASSERT(row_range_length(A->p[i]) != 1 ||
                     HAS_TAG(row_tags[i], (R_TAG_INACTIVE | R_TAG_CONE)));
     }
 }

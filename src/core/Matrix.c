@@ -192,7 +192,7 @@ bool matrix_is_symmetric(const Matrix *A)
                 continue;
             }
 
-            rel = sorted_find(A->i + A->p[l].start, A->p[l].end - A->p[l].start, k);
+            rel = sorted_find(A->i + A->p[l].start, row_range_length(A->p[l]), k);
             if (rel == -1 || A->x[A->p[l].start + rel] != A->x[j])
             {
                 return false;
@@ -587,7 +587,7 @@ void count_rows(const Matrix *A, int *row_sizes)
 {
     for (int i = 0; i < A->m; ++i)
     {
-        row_sizes[i] = A->p[i].end - A->p[i].start;
+        row_sizes[i] = row_range_length(A->p[i]);
     }
 }
 

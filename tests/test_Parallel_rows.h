@@ -157,7 +157,7 @@ static char *test_4_parallel_rows()
     int start1 = 0;
     int *cols1 = A->i + A->p[start1].start;
     double *vals1 = A->x + A->p[start1].start;
-    int len1 = A->p[start1].end - A->p[start1].start;
+    int len1 = row_range_length(A->p[start1]);
 
     for (int i = 1; i < 8; ++i)
     {
@@ -171,7 +171,7 @@ static char *test_4_parallel_rows()
     int start2 = 10;
     int *cols2 = A->i + A->p[start2].start;
     double *vals2 = A->x + A->p[start2].start;
-    int len2 = A->p[start2].end - A->p[start2].start;
+    int len2 = row_range_length(A->p[start2]);
 
     for (int i = 1; i < 8; ++i)
     {
@@ -185,7 +185,7 @@ static char *test_4_parallel_rows()
     int start3 = 20;
     int *cols3 = A->i + A->p[start3].start;
     double *vals3 = A->x + A->p[start3].start;
-    int len3 = A->p[start3].end - A->p[start3].start;
+    int len3 = row_range_length(A->p[start3]);
 
     for (int i = 1; i < 8; ++i)
     {
@@ -324,7 +324,7 @@ static char *test_5_parallel_rows()
     int start1 = 0;
     int *cols1 = A->i + A->p[start1].start;
     double *vals1 = A->x + A->p[start1].start;
-    int len1 = A->p[start1].end - A->p[start1].start;
+    int len1 = row_range_length(A->p[start1]);
 
     for (int i = 1; i < 8; ++i)
     {
@@ -338,7 +338,7 @@ static char *test_5_parallel_rows()
     int start2 = 10;
     int *cols2 = A->i + A->p[start2].start;
     double *vals2 = A->x + A->p[start2].start;
-    int len2 = A->p[start2].end - A->p[start2].start;
+    int len2 = row_range_length(A->p[start2]);
 
     for (int i = 1; i < 8; ++i)
     {
@@ -352,7 +352,7 @@ static char *test_5_parallel_rows()
     int start3 = 20;
     int *cols3 = A->i + A->p[start3].start;
     double *vals3 = A->x + A->p[start3].start;
-    int len3 = A->p[start3].end - A->p[start3].start;
+    int len3 = row_range_length(A->p[start3]);
 
     for (int i = 1; i < 8; ++i)
     {

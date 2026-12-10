@@ -72,7 +72,7 @@ static ColourRefinementResult verify_side(const RefineSide *side, const int *cla
     int max_length = 0;
     for (int line = 0; line < n_lines; ++line)
     {
-        int length = side->p[line].end - side->p[line].start;
+        int length = row_range_length(side->p[line]);
         max_length = length > max_length ? length : max_length;
     }
     int *lowest = (int *) ps_malloc((size_t) n_lines + 1, sizeof(int));

@@ -437,7 +437,7 @@ static void dton_update_changed_cols(Problem *prob, DtonWorkspace *dton_work)
         assert(!HAS_TAG(constraints->col_tags[col], C_TAG_INACTIVE));
 
         int old_size = col_sizes[col];
-        int new_size = AT->p[col].end - AT->p[col].start;
+        int new_size = row_range_length(AT->p[col]);
         col_sizes[col] = new_size;
         assert(old_size > 0);
 

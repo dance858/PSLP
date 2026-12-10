@@ -228,7 +228,7 @@ static char *test_2_qp()
                                  state->P_row_sizes[1] == 1 &&
                                  state->P_row_sizes[2] == 1);
     mu_assert("P row 0 empty", P->p[0].start == P->p[0].end);
-    mu_assert("P row 1", P->p[1].end - P->p[1].start == 1 &&
+    mu_assert("P row 1", row_range_length(P->p[1]) == 1 &&
                              P->i[P->p[1].start] == 1 && P->x[P->p[1].start] == 2.0);
 
     // the postsolve record carries the folded c0 and the P row (2 entries)

@@ -1125,7 +1125,7 @@ static Presolver *dton_new_presolver(double *Ax, int *Ai, int *Ap, int m, int n,
 static bool dton_col_is(const Matrix *AT, int c, const int *rows, const double *vals,
                         int len)
 {
-    if (AT->p[c].end - AT->p[c].start != len)
+    if (row_range_length(AT->p[c]) != len)
     {
         return false;
     }

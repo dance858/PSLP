@@ -41,7 +41,7 @@ static Matrix *rowslots_matrix(RowSlots *slots, int *cap)
 static bool rowslots_row_is(const Matrix *M, int r, const int *cols,
                             const double *vals, int len)
 {
-    if (M->p[r].end - M->p[r].start != len)
+    if (row_range_length(M->p[r]) != len)
     {
         return false;
     }
