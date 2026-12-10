@@ -54,7 +54,7 @@ static int line_pairs(const RefineSide *side, const int *other_classes, int line
                       EntryPair *pairs)
 {
     int count = 0;
-    for (int idx = side->p[line].start; idx < side->p[line].end; ++idx)
+    for (int64_t idx = side->p[line].start; idx < side->p[line].end; ++idx)
     {
         EntryPair pair = {(uint64_t) other_classes[side->i[idx]],
                           value_bits(side->x[idx])};

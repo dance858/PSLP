@@ -539,10 +539,10 @@ static inline void refresh_ston_cols(const int *col_sizes, iVec *ston_cols)
 static inline void compact_singleton_col(Matrix *AT, const int *row_sizes,
                                          int col_size, int k)
 {
-    int start = AT->p[k].start;
-    int write_pos = start;
+    int64_t start = AT->p[k].start;
+    int64_t write_pos = start;
 
-    for (int jj = start; jj < AT->p[k].end; ++jj)
+    for (int64_t jj = start; jj < AT->p[k].end; ++jj)
     {
         if (row_sizes[AT->i[jj]] != SIZE_INACTIVE_ROW)
         {

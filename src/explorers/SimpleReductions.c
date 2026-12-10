@@ -387,7 +387,8 @@ PresolveStatus check_activities(Problem *prob)
     const double *rhs = prob->constraints->rhs;
     const Matrix *A = prob->constraints->A;
 
-    int i, j, row;
+    int i, row;
+    int64_t j;
 
     for (i = 0; i < acts_to_check->len; ++i)
     {

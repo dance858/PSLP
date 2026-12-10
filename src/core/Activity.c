@@ -28,7 +28,8 @@ void activities_init_rows(const Matrix *A, const ColTag *col_tags,
                           const Bound *bounds, Activity *activities, int row_begin,
                           int row_end)
 {
-    int i, j, start, end;
+    int i;
+    int64_t j, start, end;
     int *cols = A->i;
     double *vals = A->x;
 

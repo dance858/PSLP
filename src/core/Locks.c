@@ -28,8 +28,8 @@ void locks_init_cols(const Matrix *AT, const RowTag *row_tags, Lock *locks,
     for (int col = start; col < end; ++col)
     {
         int up = 0, down = 0;
-        int col_end = AT->p[col].end;
-        for (int idx = AT->p[col].start; idx < col_end; ++idx)
+        int64_t col_end = AT->p[col].end;
+        for (int64_t idx = AT->p[col].start; idx < col_end; ++idx)
         {
             RowTag tag = row_tags[AT->i[idx]];
             int rhs_finite = !HAS_TAG(tag, R_TAG_RHS_INF);

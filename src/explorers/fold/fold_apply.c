@@ -84,7 +84,7 @@ static int fold_row(const Matrix *A, int row, int folded, const FoldMaps *maps,
                     RowAccumulator *acc, int *out_index, double *out_value)
 {
     int n_touched = 0;
-    for (int idx = A->p[row].start; idx < A->p[row].end; idx++)
+    for (int64_t idx = A->p[row].start; idx < A->p[row].end; idx++)
     {
         int col = maps->folded_col[A->i[idx]];
         if (acc->stamp[col] != folded)
@@ -174,7 +174,7 @@ static void fold_scale_problem(Matrix *A_new, const FoldMaps *maps, double *lhs,
     for (int row = 0; row < maps->n_rows_folded; row++)
     {
         double row_scale = fold_scale(maps->scaling, maps->row_class_size[row]);
-        for (int p = A_new->p[row].start; p < A_new->p[row].end; p++)
+        for (int64_t p = A_new->p[row].start; p < A_new->p[row].end; p++)
         {
             A_new->x[p] *= row_scale / fold_scale(maps->scaling,
                                                   maps->col_class_size[A_new->i[p]]);

@@ -50,7 +50,7 @@ void save_retrieval_rotated_to_p(PostsolveInfo *info, const Constraints *constra
         {
             continue;
         }
-        int p = A->p[t].start;
+        int64_t p = A->p[t].start;
         iVec_append(info->indices, t);
         iVec_append(info->indices, A->i[p]);
         dVec_append(info->vals, A->x[p]);

@@ -20,6 +20,7 @@
 #define SPARSE_LA_MATRIX_H
 
 #include <stdbool.h>
+#include <stdint.h>
 
 #include "debug_macros.h"
 #include "thread_pool.h"
@@ -28,14 +29,14 @@ struct RowView;
 
 typedef struct
 {
-    int start;
-    int end;
+    int64_t start;
+    int64_t end;
 } RowRange;
 
 /* Number of entries in a range. */
 static inline int row_range_length(RowRange range)
 {
-    return range.end - range.start;
+    return (int) (range.end - range.start);
 }
 
 // Sparse matrix in CSR format with an explicit range per row. The rows can be

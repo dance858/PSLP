@@ -275,7 +275,7 @@ static char *test_matrix_new_parallel()
                   memcmp(A->p, ref->p, (ref->m + 1) * sizeof(RowRange)) == 0);
         for (size_t i = 0; i < ref->m; ++i)
         {
-            int start = ref->p[i].start;
+            int64_t start = ref->p[i].start;
             size_t len = (size_t) (ref->p[i].end - start);
             mu_assert("column indices",
                       memcmp(A->i + start, ref->i + start, len * sizeof(int)) == 0);

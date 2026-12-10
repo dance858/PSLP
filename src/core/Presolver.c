@@ -858,7 +858,7 @@ static void populate_presolved_problem(Presolver *presolver)
     int *Ap = (int *) malloc((A->m + 1) * sizeof(int));
     for (int i = 0; i < A->m + 1; i++)
     {
-        Ap[i] = A->p[i].start;
+        Ap[i] = (int) A->p[i].start;
     }
     reduced_prob->Ap = Ap;
 
@@ -875,7 +875,7 @@ static void populate_presolved_problem(Presolver *presolver)
     int *Pp = (int *) malloc((P->m + 1) * sizeof(int));
     for (int i = 0; i < P->m + 1; i++)
     {
-        Pp[i] = P->p[i].start;
+        Pp[i] = (int) P->p[i].start;
     }
     reduced_prob->Pp = Pp;
 }
