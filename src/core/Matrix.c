@@ -304,9 +304,8 @@ void transpose_into(const Matrix *A, Matrix *AT, int *work_n_cols, ThreadPool *p
     for (i = 0; i < A->n; ++i)
     {
         start = AT->p[i].start;
-        AT->p[i].end = start + count[i];
-        AT->p[i + 1].start = AT->p[i].end;
-        count[i] = start;
+        AT->p[i].end = start; // advanced by the fill
+        AT->p[i + 1].start = start + count[i];
     }
     AT->p[A->n].end = AT->p[A->n].start; // == nnz: the tail arena begins here
 
@@ -317,9 +316,9 @@ void transpose_into(const Matrix *A, Matrix *AT, int *work_n_cols, ThreadPool *p
     {
         for (j = A->p[i].start; j < A->p[i].end; j++)
         {
-            AT->x[count[A->i[j]]] = A->x[j];
-            AT->i[count[A->i[j]]] = i;
-            count[A->i[j]]++;
+            int pos = AT->p[A->i[j]].end++;
+            AT->x[pos] = A->x[j];
+            AT->i[pos] = i;
         }
     }
 }
@@ -366,22 +365,21 @@ static void transpose_count_chunk(void *context, int chunk, int thread)
 }
 
 /* row pointers of AT for the columns of one chunk, from their counts and the
-   position of the chunk's first entry; the count of a column becomes its
-   start */
+   position of the chunk's first entry; each end starts at its start and is
+   advanced by the fill */
 static void transpose_pointers_chunk(void *context, int chunk, int thread)
 {
     (void) thread;
     const TransposeArgs *args = (const TransposeArgs *) context;
     RowRange *p = args->AT->p;
-    int *count = args->count;
+    const int *count = args->count;
     int start = args->chunk_start[chunk];
     const int end_col = args->col_bounds[chunk + 1];
     for (int i = args->col_bounds[chunk]; i < end_col; ++i)
     {
         p[i].start = start;
-        p[i].end = start + count[i];
-        count[i] = start;
-        start = p[i].end;
+        p[i].end = start;
+        start += count[i];
     }
 }
 
@@ -392,7 +390,6 @@ static void transpose_fill_chunk(void *context, int chunk, int thread)
     const TransposeArgs *args = (const TransposeArgs *) context;
     const Matrix *A = args->A;
     Matrix *AT = args->AT;
-    int *count = args->count;
     const unsigned lo = (unsigned) args->col_bounds[chunk];
     const unsigned width = (unsigned) args->col_bounds[chunk + 1] - lo;
     const int *cols = A->i;
@@ -405,7 +402,7 @@ static void transpose_fill_chunk(void *context, int chunk, int thread)
             const int col = cols[j];
             if ((unsigned) col - lo < width)
             {
-                const int pos = count[col]++;
+                const int pos = AT->p[col].end++;
                 AT->x[pos] = A->x[j];
                 AT->i[pos] = (int) i;
             }
