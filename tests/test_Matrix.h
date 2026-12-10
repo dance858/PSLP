@@ -242,7 +242,7 @@ static char *test_matrix_new_parallel()
     Ap[0] = 0;
     for (size_t i = 0; i < R->m; ++i)
     {
-        size_t len = (size_t) (R->p[i].end - R->p[i].start);
+        size_t len = (size_t) (row_range_length(R->p[i]));
         memcpy(Ax + Ap[i], R->x + R->p[i].start, len * sizeof(double));
         memcpy(Ai + Ap[i], R->i + R->p[i].start, len * sizeof(int));
         Ap[i + 1] = Ap[i] + (int) len;

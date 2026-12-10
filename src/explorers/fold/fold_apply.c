@@ -223,7 +223,7 @@ FoldReason fold_apply(const Matrix *A, double *lhs, double *rhs, RowTag *row_tag
     {
         if (maps->row_rep[row] == row)
         {
-            len = A->p[row].end - A->p[row].start;
+            len = row_range_length(A->p[row]);
             nnz_max += (size_t) len;
             max_len = MAX(max_len, len);
         }

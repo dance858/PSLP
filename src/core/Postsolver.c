@@ -665,7 +665,7 @@ void save_retrieval_fixed_col_inf(PostsolveInfo *info, int col, int pos_inf,
     double side;
 
     int *rows = AT->i + AT->p[col].start;
-    int n_rows = AT->p[col].end - constraints->AT->p[col].start;
+    int n_rows = row_range_length(AT->p[col]);
 
     u16Vec_append(info->type, FIXED_COL_INF);
     iVec_append(info->indices, pos_inf);

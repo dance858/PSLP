@@ -110,7 +110,7 @@ static bool dton_tighten_dominated_row(Problem *prob, int i)
     int len = 2;
 
     assert(lhs_inf != rhs_inf);
-    assert(state->row_sizes[i] == 2 && A->p[i].end - A->p[i].start == 2);
+    assert(state->row_sizes[i] == 2 && row_range_length(A->p[i]) == 2);
     ConstRowView row =
         new_const_rowview(vals, cols, &len, A->p + i, constraints->lhs + i,
                           constraints->rhs + i, tag, i);

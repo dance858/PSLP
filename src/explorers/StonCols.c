@@ -605,7 +605,7 @@ static PresolveStatus remove_ston_cols__(Problem *prob, bool *rows_deleted)
         i = AT->i[AT->p[k].start];
         Aik = AT->x[AT->p[k].start];
 
-        assert(AT->p[k].end - AT->p[k].start == 1);
+        assert(row_range_length(AT->p[k]) == 1);
         assert(!HAS_TAG(col_tags[k], C_TAG_INACTIVE));
 
 #ifndef NDEBUG

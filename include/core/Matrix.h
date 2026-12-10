@@ -32,6 +32,12 @@ typedef struct
     int end;
 } RowRange;
 
+/* Number of entries in a range. */
+static inline int row_range_length(RowRange range)
+{
+    return range.end - range.start;
+}
+
 // Sparse matrix in CSR format with an explicit range per row. The rows can be
 // stored in any order.
 typedef struct Matrix

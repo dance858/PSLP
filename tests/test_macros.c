@@ -66,7 +66,7 @@ bool check_row_sizes(const Matrix *A, const int *row_sizes)
 {
     for (int i = 0; i < A->m; i++)
     {
-        int row_size = A->p[i].end - A->p[i].start;
+        int row_size = row_range_length(A->p[i]);
         if (row_size != row_sizes[i])
         {
             return false;
@@ -80,7 +80,7 @@ bool check_col_sizes(const Matrix *AT, const int *col_sizes)
 {
     for (int i = 0; i < AT->m; i++)
     {
-        int col_size = AT->p[i].end - AT->p[i].start;
+        int col_size = row_range_length(AT->p[i]);
         if (col_size != col_sizes[i])
         {
             return false;

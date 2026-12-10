@@ -161,7 +161,7 @@ void delete_inactive_rows_from_AT(Constraints *constraints)
     {
         // skip rows of AT that haven't changed
         if (HAS_TAG(col_tags[col], C_TAG_INACTIVE) ||
-            col_sizes[col] == col_r[col].end - col_r[col].start)
+            col_sizes[col] == row_range_length(col_r[col]))
         {
             continue;
         }
@@ -265,7 +265,7 @@ void delete_inactive_cols_from_A_and_AT(Constraints *constraints)
     {
         // skip rows of A that haven't changed
         if (HAS_TAG(row_tags[row], R_TAG_INACTIVE) ||
-            row_sizes[row] == row_r[row].end - row_r[row].start)
+            row_sizes[row] == row_range_length(row_r[row]))
         {
             continue;
         }
@@ -279,7 +279,7 @@ void delete_inactive_cols_from_A_and_AT(Constraints *constraints)
             case 0:
                 assert(!iVec_contains(empty_rows, row));
                 iVec_append(empty_rows, row);
-                A->nnz -= (size_t) (row_r[row].end - row_r[row].start);
+                A->nnz -= (size_t) row_range_length(row_r[row]);
                 row_r[row].end = row_r[row].start;
                 break;
             case 1:

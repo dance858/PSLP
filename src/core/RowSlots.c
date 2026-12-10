@@ -27,7 +27,7 @@ void row_slots_init(RowSlots *slots, const Matrix *M)
     for (int r = 0; r < (int) M->m; ++r)
     {
         slots->cap[r] = M->p[r + 1].start - M->p[r].start;
-        assert(slots->cap[r] >= M->p[r].end - M->p[r].start);
+        assert(slots->cap[r] >= row_range_length(M->p[r]));
     }
     slots->tail_base = M->p[M->m].start; // the end of the rows
     slots->tail_next = slots->tail_base;

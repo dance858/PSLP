@@ -410,14 +410,14 @@ static char *test_5_constraints()
     for (int k = 0; k < n_cols; ++k)
     {
         mu_assert("AT untouched",
-                  AT->p[k].end - AT->p[k].start == AT_lengths_before[k]);
+                  row_range_length(AT->p[k]) == AT_lengths_before[k]);
     }
 
     delete_inactive_rows_from_AT(constraints);
     mu_assert("AT nnz", AT->nnz == 2);
     for (int k = 0; k < n_cols; ++k)
     {
-        mu_assert("AT compacted", AT->p[k].end - AT->p[k].start == col_sizes[k]);
+        mu_assert("AT compacted", row_range_length(AT->p[k]) == col_sizes[k]);
     }
     mu_assert("AT col 0", AT->i[AT->p[0].start] == 1 && AT->x[AT->p[0].start] == 2);
     mu_assert("AT col 3", AT->i[AT->p[3].start] == 1 && AT->x[AT->p[3].start] == -1);

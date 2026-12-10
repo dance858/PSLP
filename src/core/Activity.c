@@ -154,7 +154,7 @@ void Activities_init(const Matrix *A, const ColTag *col_tags, const RowTag *row_
         }
 
         Activity_init(acts + i, A->x + A->p[i].start, A->i + A->p[i].start,
-                      A->p[i].end - A->p[i].start, bounds, col_tags);
+                      row_range_length(A->p[i]), bounds, col_tags);
     }
 }
 
@@ -525,7 +525,7 @@ void update_activities_bound_change(Activity *activities, const Matrix *A,
         altered = update_act_bound_change(act, vals[ii], old_bound, new_bound,
                                           finite_bound, lower, A->x + A->p[i].start,
                                           A->i + A->p[i].start,
-                                          A->p[i].end - A->p[i].start, bounds);
+                                          row_range_length(A->p[i]), bounds);
 
         if (((act->n_inf_max == 0 && (altered & MAX_ALTERED)) ||
              (act->n_inf_min == 0 && (altered & MIN_ALTERED))))
@@ -566,14 +566,14 @@ void update_activities_fixed_col(Activity *activities, const Matrix *A,
         {
             altered1 = update_act_bound_change(
                 act, vals[ii], old_ub, val, !is_ub_inf, false, A->x + A->p[i].start,
-                A->i + A->p[i].start, A->p[i].end - A->p[i].start, bounds);
+                A->i + A->p[i].start, row_range_length(A->p[i]), bounds);
         }
 
         if (lb_update)
         {
             altered2 = update_act_bound_change(
                 act, vals[ii], old_lb, val, !is_lb_inf, true, A->x + A->p[i].start,
-                A->i + A->p[i].start, A->p[i].end - A->p[i].start, bounds);
+                A->i + A->p[i].start, row_range_length(A->p[i]), bounds);
         }
 
         altered = altered1 | altered2;
@@ -843,7 +843,7 @@ void recompute_all_activities(const Matrix *A, const RowTag *row_tags,
         if (!HAS_TAG(row_tags[i], R_TAG_INACTIVE))
         {
             recompute_activity(activities + i, A->x + A->p[i].start,
-                               A->i + A->p[i].start, A->p[i].end - A->p[i].start,
+                               A->i + A->p[i].start, row_range_length(A->p[i]),
                                bounds);
         }
     }
