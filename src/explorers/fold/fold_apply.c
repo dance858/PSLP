@@ -211,7 +211,8 @@ FoldReason fold_apply(const Matrix *A, double *lhs, double *rhs, RowTag *row_tag
 {
     int n_rows = (int) A->m, n_cols = (int) A->n;
     size_t nnz_max = 0;
-    int max_len = 0, len, new_idx = 0, nnz = 0;
+    int max_len = 0, len, new_idx = 0;
+    int64_t nnz = 0;
     Matrix *A_new;
     RowAccumulator *acc;
     *folded = NULL;

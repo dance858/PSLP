@@ -90,8 +90,8 @@ typedef struct RefineSide
     int *changed;           /* size: n_lines */
     int *changed_old_class; /* size: n_lines */
     int n_changed;
-    int changed_entries;
-    int nonsingleton_entries;
+    int64_t changed_entries;
+    int64_t nonsingleton_entries;
 } RefineSide;
 
 /* The candidates of a range of consecutive class ids, at positions [start, end)
@@ -104,10 +104,10 @@ typedef struct RefineBucket
     int n_groups;
     int n_new_classes;
     int n_changed_lines;
-    int n_changed_entries;
-    int singleton_entries; /* Entries of the lines left alone in a class. */
-    int first_new_class;   /* Id of its first new class. */
-    int change_start;      /* Position of its first changed line. */
+    int64_t n_changed_entries;
+    int64_t singleton_entries; /* Entries of the lines left alone in a class. */
+    int first_new_class;       /* Id of its first new class. */
+    int change_start;          /* Position of its first changed line. */
 } RefineBucket;
 
 typedef struct RefineWorkspace
@@ -116,8 +116,8 @@ typedef struct RefineWorkspace
        chunk_bounds[c + 1] - 1. */
     int n_threads;
     int max_chunks;
-    int *chunk_bounds;  /* size: max_chunks + 1 */
-    int *chunk_entries; /* Entries read by each chunk. */
+    int *chunk_bounds;      /* size: max_chunks + 1 */
+    int64_t *chunk_entries; /* Entries read by each chunk. */
 
     /* Buckets bookkeeping */
     RefineBucket *buckets;
@@ -211,7 +211,7 @@ struct ColourRefinement
     RefineSide *cols;
     RefineWorkspace *work;
     ThreadPool *pool;
-    int nnz;
+    int64_t nnz;
 };
 
 #endif // COLOUR_REFINEMENT_INTERNAL_H
