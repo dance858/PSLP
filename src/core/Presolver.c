@@ -1185,20 +1185,15 @@ bool postsolve(Presolver *presolver, const double *x, const double *y,
     return true;
 }
 
-static void compute_primal_infeas_ray_z(double *z, const double *Ax, const int *Ai,
-                                        const int *Ap, const double *y,
-                                        size_t n_rows, size_t n_cols)
+static void compute_primal_infeas_ray_z(double *z, const Matrix *A, const double *y)
 {
-    for (size_t j = 0; j < n_cols; ++j)
-    {
-        z[j] = 0.0;
-    }
+    memset(z, 0, A->n * sizeof(double));
 
-    for (size_t i = 0; i < n_rows; ++i)
+    for (size_t i = 0; i < A->m; ++i)
     {
-        for (int p = Ap[i]; p < Ap[i + 1]; ++p)
+        for (int64_t idx = A->p[i].start; idx < A->p[i].end; ++idx)
         {
-            z[Ai[p]] -= Ax[p] * y[i];
+            z[A->i[idx]] -= A->x[idx] * y[i];
         }
     }
 }
@@ -1249,9 +1244,7 @@ bool postsolve_primal_infeas_ray(Presolver *presolver, const double *y,
     }
 
     clock_gettime(CLOCK_MONOTONIC, &timer.start);
-    compute_primal_infeas_ray_z(z, reduced_prob->Ax, reduced_prob->Ai,
-                                reduced_prob->Ap, y, stats->n_rows_reduced,
-                                stats->n_cols_reduced);
+    compute_primal_infeas_ray_z(z, presolver->prob->constraints->A, y);
     postsolver_update(postsolve_info, stats->n_cols_reduced, stats->n_rows_reduced,
                       data->work->mappings->cols, data->work->mappings->rows);
     postsolver_run_primal_infeas_ray(postsolve_info, sol, y, z);

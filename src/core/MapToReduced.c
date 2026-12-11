@@ -204,16 +204,16 @@ void postsolver_map_to_reduced(const PostsolveInfo *info, const int *col_map,
 
 /* z = c - A^T y for the reduced problem. This assumes an LP; for a QP the term
    P x is missing, which is why 'map_original_sol_to_reduced' refuses QPs. */
-static void compute_reduced_dual_slack(double *z, const ProblemData *prob,
+static void compute_reduced_dual_slack(double *z, const double *c, const Matrix *A,
                                        const double *y)
 {
-    memcpy(z, prob->c, prob->n * sizeof(double));
+    memcpy(z, c, A->n * sizeof(double));
 
-    for (size_t i = 0; i < prob->m; ++i)
+    for (size_t i = 0; i < A->m; ++i)
     {
-        for (int p = prob->Ap[i]; p < prob->Ap[i + 1]; ++p)
+        for (int64_t idx = A->p[i].start; idx < A->p[i].end; ++idx)
         {
-            z[prob->Ai[p]] -= prob->Ax[p] * y[i];
+            z[A->i[idx]] -= A->x[idx] * y[i];
         }
     }
 }
@@ -318,6 +318,7 @@ bool map_original_sol_to_reduced(Presolver *presolver, const double *x,
         return false;
     }
 
-    compute_reduced_dual_slack(z_red, reduced_prob, y_red);
+    compute_reduced_dual_slack(z_red, reduced_prob->c,
+                               presolver->prob->constraints->A, y_red);
     return true;
 }
