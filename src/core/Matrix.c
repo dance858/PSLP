@@ -154,7 +154,7 @@ Matrix *matrix_alloc_diagonal(size_t n)
     M->nnz = 0;
     for (size_t k = 0; k <= n; ++k)
     {
-        M->p[k].start = M->p[k].end = (int) k;
+        M->p[k].start = M->p[k].end = (int64_t) k;
     }
     return M;
 }
