@@ -621,8 +621,8 @@ static inline PresolveStatus process_single_bin(const Constraints *constraints,
     if (!is_remaining_row_eq)
     {
         assert(!HAS_TAG(row_tags[remaining_row_idx], R_TAG_EQ));
-        int start = A->p[remaining_row_idx].start;
-        int len = A->p[remaining_row_idx].end - start;
+        int64_t start = A->p[remaining_row_idx].start;
+        int len = row_range_length(A->p[remaining_row_idx]);
         RowTag *row_tag = constraints->row_tags + remaining_row_idx;
         RowView remaining_row = new_rowview(A->x + start, A->i + start, &len, NULL,
                                             constraints->lhs + remaining_row_idx,

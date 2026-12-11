@@ -40,7 +40,7 @@ static void dton_walk_column(DtonWorkspace *dton_work,
     const RowTag *row_tags = constraints->row_tags;
     int *claimed_in_row = dton_work->claimed_in_row;
 
-    for (int jj = AT->p[k].start; jj < AT->p[k].end; ++jj)
+    for (int64_t jj = AT->p[k].start; jj < AT->p[k].end; ++jj)
     {
         int s = AT->i[jj];
         assert(!HAS_TAG(row_tags[s], R_TAG_INACTIVE));

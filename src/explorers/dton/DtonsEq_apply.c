@@ -67,7 +67,8 @@ static bool dton_merge_pays_off(const DtonWorkspace *dton_work, double affected_
     /* rebuild when the tail of AT has grown large */
     if (dton_work->AT_slots_valid)
     {
-        int tail_len = dton_work->AT_slots.tail_next - dton_work->AT_slots.tail_base;
+        int64_t tail_len =
+            dton_work->AT_slots.tail_next - dton_work->AT_slots.tail_base;
         rebuild = rebuild || (size_t) tail_len > 2 * nnz;
     }
 
@@ -110,7 +111,7 @@ static void dton_sweep_row_finish(Problem *prob, int row, int old_len, int new_l
     Constraints *constraints = prob->constraints;
     Matrix *A = constraints->A;
     RowTag *row_tags = constraints->row_tags;
-    int start = A->p[row].start;
+    int64_t start = A->p[row].start;
 
     assert(new_len <= old_len);
     A->p[row].end = start + new_len;
@@ -181,7 +182,7 @@ double dton_accumulate_row(DtonWorkspace *dton_work, const Matrix *A, int row)
 
     /* substitute any eliminated column with its survivor */
     sparse_accumulator_clear(acc);
-    for (int ii = A->p[row].start; ii < A->p[row].end; ++ii)
+    for (int64_t ii = A->p[row].start; ii < A->p[row].end; ++ii)
     {
         int col = A->i[ii];
         double coeff = A->x[ii];
@@ -209,8 +210,8 @@ static void dton_sweep_row(Problem *prob, DtonWorkspace *dton_work, int row,
 {
     Constraints *constraints = prob->constraints;
     Matrix *A = constraints->A;
-    int start = A->p[row].start;
-    int old_len = A->p[row].end - start;
+    int64_t start = A->p[row].start;
+    int old_len = row_range_length(A->p[row]);
     SparseAccumulator *acc = &dton_work->acc;
 
     double side_shift = dton_accumulate_row(dton_work, A, row);
@@ -219,7 +220,7 @@ static void dton_sweep_row(Problem *prob, DtonWorkspace *dton_work, int row,
     sort_ints(acc->touched, (size_t) acc->n_touched, dton_work->sort_aux);
 
     /* write the nonzeros of the modified row back to A and log modified entries */
-    int write_pos = start;
+    int64_t write_pos = start;
     for (int ii = 0; ii < acc->n_touched; ++ii)
     {
         int col = acc->touched[ii];
@@ -240,7 +241,7 @@ static void dton_sweep_row(Problem *prob, DtonWorkspace *dton_work, int row,
                           keep ? val : 0.0);
         }
     }
-    int new_len = write_pos - start;
+    int new_len = (int) (write_pos - start);
 
     dton_sweep_row_finish(prob, row, old_len, new_len, side_shift, deferred,
                           n_deferred);
@@ -318,7 +319,7 @@ void dton_apply(Problem *prob, DtonWorkspace *dton_work, int *deferred,
     for (int idx = 0; idx < substs->n_recs; ++idx)
     {
         int k = substs->recs[idx].k;
-        for (int jj = AT->p[k].start; jj < AT->p[k].end; ++jj)
+        for (int64_t jj = AT->p[k].start; jj < AT->p[k].end; ++jj)
         {
             int row = AT->i[jj];
             dton_work->claimed_in_row[row] = 0;

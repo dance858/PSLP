@@ -113,7 +113,7 @@ static uint64_t line_signature(const RefineSide *side, const int *other_class,
                                int line)
 {
     uint64_t signature = 0;
-    for (int idx = side->p[line].start; idx < side->p[line].end; ++idx)
+    for (int64_t idx = side->p[line].start; idx < side->p[line].end; ++idx)
     {
         signature += entry_hash(other_class[side->i[idx]], value_bits(side->x[idx]));
     }
@@ -296,7 +296,7 @@ static void collect_candidates(RegroupPass *pass, ThreadPool *pool)
     {
         /* a dense half-round reads the entries: fewer lines per chunk when
            the lines are long */
-        int line_len = side->p[side->n_lines].start / (side->n_lines + 1);
+        int line_len = (int) (side->p[side->n_lines].start / (side->n_lines + 1));
         int by_entries = ENTRIES_PER_CHUNK / (line_len + 1) + 1;
         lines_per_chunk =
             by_entries < LINES_PER_CHUNK ? by_entries : LINES_PER_CHUNK;

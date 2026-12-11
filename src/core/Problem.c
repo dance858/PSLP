@@ -145,7 +145,7 @@ bool diagonal_only_P_entry(const Matrix *P, const int *P_row_sizes, int k,
         return false;
     }
 
-    int start = P->p[k].start;
+    int64_t start = P->p[k].start;
     if (P->i[start] != k || P->x[start] <= 0.0)
     {
         return false;
@@ -171,11 +171,11 @@ void fix_var_in_obj(Problem *prob, int col, double value)
     }
 
     int *P_row_sizes = prob->constraints->state->P_row_sizes;
-    int start = P->p[col].start;
-    int end = P->p[col].end;
+    int64_t start = P->p[col].start;
+    int64_t end = P->p[col].end;
     assert(P_row_sizes[col] == end - start);
 
-    for (int j = start; j < end; ++j)
+    for (int64_t j = start; j < end; ++j)
     {
         int l = P->i[j];
         double Pkl = P->x[j];
@@ -252,7 +252,7 @@ void sub_diag_var_in_obj_dton(Problem *prob, int k, int t, double mult, double s
     obj->offset += shift * (obj->c[k] + 0.5 * Pkk * shift);
     obj->c[k] = 0.0;
 
-    int start_t = P->p[t].start;
+    int64_t start_t = P->p[t].start;
     int rel = sorted_find(P->i + start_t, P_row_sizes[t], t);
     assert(rel >= 0);
     P->x[start_t + rel] += mult * mult * Pkk;

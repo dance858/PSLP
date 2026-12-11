@@ -45,7 +45,7 @@ bool is_fixing_negligible(const Constraints *constraints, int col, double width)
     const RowTag *row_tags = constraints->row_tags;
     const ColTag *col_tags = constraints->col_tags;
 
-    for (int ii = AT->p[col].start; ii < AT->p[col].end; ++ii)
+    for (int64_t ii = AT->p[col].start; ii < AT->p[col].end; ++ii)
     {
         int row = AT->i[ii];
         if (HAS_TAG(row_tags[row], R_TAG_INACTIVE))
@@ -59,7 +59,7 @@ bool is_fixing_negligible(const Constraints *constraints, int col, double width)
             return false;
         }
 
-        for (int jj = A->p[row].start; jj < A->p[row].end; ++jj)
+        for (int64_t jj = A->p[row].start; jj < A->p[row].end; ++jj)
         {
             int j = A->i[jj];
             if (j != col && !HAS_TAG(col_tags[j], C_TAG_INACTIVE) &&
@@ -148,7 +148,7 @@ void fix_col_to_negative_inf(Problem *prob, int col)
     save_retrieval_fixed_col_inf(postsolve_info, col, -1, constraints,
                                  constraints->bounds[col].ub);
 
-    for (int i = AT->p[col].start; i < AT->p[col].end; ++i)
+    for (int64_t i = AT->p[col].start; i < AT->p[col].end; ++i)
     {
         int row = AT->i[i];
         // if the same row has two variables that we fix to neg inf, it
@@ -187,7 +187,7 @@ void fix_col_to_positive_inf(Problem *prob, int col)
     save_retrieval_fixed_col_inf(postsolve_info, col, 1, constraints,
                                  constraints->bounds[col].lb);
 
-    for (int i = AT->p[col].start; i < AT->p[col].end; ++i)
+    for (int64_t i = AT->p[col].start; i < AT->p[col].end; ++i)
     {
         int row = AT->i[i];
 

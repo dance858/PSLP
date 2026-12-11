@@ -159,7 +159,7 @@ static void queue_rows_of_changed_cols(Constraints *constraints, PropCtx *ctx)
         bool ub_changed = HAS_TAG(*cTag, C_TAG_UB_CHANGED);
         REMOVE_TAG(*cTag, C_TAG_LB_CHANGED | C_TAG_UB_CHANGED);
 
-        for (int jj = AT->p[cols[ii]].start; jj < AT->p[cols[ii]].end; ++jj)
+        for (int64_t jj = AT->p[cols[ii]].start; jj < AT->p[cols[ii]].end; ++jj)
         {
             Activity *act = state->activities + AT->i[jj];
 

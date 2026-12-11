@@ -26,7 +26,7 @@ void row_slots_init(RowSlots *slots, const Matrix *M)
 {
     for (int r = 0; r < (int) M->m; ++r)
     {
-        slots->cap[r] = M->p[r + 1].start - M->p[r].start;
+        slots->cap[r] = (int) (M->p[r + 1].start - M->p[r].start);
         assert(slots->cap[r] >= row_range_length(M->p[r]));
     }
     slots->tail_base = M->p[M->m].start; // the end of the rows
@@ -42,14 +42,14 @@ bool matrix_update_row(Matrix *M, RowSlots *slots, int row, const int *cols,
                        const double *vals, int n, const uint8_t *tags,
                        uint8_t drop_bits)
 {
-    int start = M->p[row].start;
-    int old = start;
-    int old_end = M->p[row].end;
+    int64_t start = M->p[row].start;
+    int64_t old = start;
+    int64_t old_end = M->p[row].end;
     int k = 0;
 
     // merge the old entries and the updates into the free tail
-    int merged_start = slots->tail_next;
-    int merged_end = merged_start;
+    int64_t merged_start = slots->tail_next;
+    int64_t merged_end = merged_start;
     while (old < old_end || k < n)
     {
         int c_old = (old < old_end) ? M->i[old] : INT_MAX;
@@ -89,7 +89,7 @@ bool matrix_update_row(Matrix *M, RowSlots *slots, int row, const int *cols,
 
     // a result that fits the row's slot goes back into it; otherwise the
     // merged entries already are the row's new slot
-    int len = merged_end - merged_start;
+    int len = (int) (merged_end - merged_start);
     if (len <= slots->cap[row])
     {
         memcpy(M->i + start, M->i + merged_start, (size_t) len * sizeof(int));

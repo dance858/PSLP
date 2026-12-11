@@ -20,8 +20,8 @@ bool check_row_starts(const Matrix *A, const int *row_starts_correct)
     {
         if (A->p[i].start != row_starts_correct[i])
         {
-            printf("error, row_starts not equal at %d: %d != %d\n", i, A->p[i].start,
-                   row_starts_correct[i]);
+            printf("error, row_starts not equal at %d: %lld != %d\n", i,
+                   (long long) A->p[i].start, row_starts_correct[i]);
             return false;
         }
     }
@@ -34,8 +34,8 @@ bool check_row_ends(const Matrix *A, const int *row_ends_correct)
     {
         if (A->p[i].end != row_ends_correct[i])
         {
-            printf("error, row_ends not equal at %d: %d != %d\n", i, A->p[i].end,
-                   row_ends_correct[i]);
+            printf("error, row_ends not equal at %d: %lld != %d\n", i,
+                   (long long) A->p[i].end, row_ends_correct[i]);
             return false;
         }
     }

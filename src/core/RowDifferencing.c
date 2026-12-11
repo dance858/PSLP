@@ -240,7 +240,7 @@ static void copy_rows(const DiffPass *pass, int first_row, int end_row)
     const int *Ap = pass->Ap;
     const Matrix *A = pass->A;
     size_t count = (size_t) (Ap[end_row] - Ap[first_row]);
-    int dest = A->p[first_row].start;
+    int64_t dest = A->p[first_row].start;
     memcpy(A->i + dest, pass->Ai + Ap[first_row], count * sizeof(int));
     memcpy(A->x + dest, pass->Ax + Ap[first_row], count * sizeof(double));
 }

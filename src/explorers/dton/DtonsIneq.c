@@ -185,7 +185,7 @@ static void dton_tighten_column(Problem *prob, int j)
         return;
     }
 
-    for (int p = AT->p[j].start; p < AT->p[j].end; ++p)
+    for (int64_t p = AT->p[j].start; p < AT->p[j].end; ++p)
     {
         int i = AT->i[p];
         bool lhs_inf = HAS_TAG(row_tags[i], R_TAG_LHS_INF);
@@ -228,7 +228,7 @@ void dton_tighten_changed_columns(Problem *prob, const DtonTargets *targets)
     for (int ii = 0; ii < targets->n_targets; ++ii)
     {
         int j = targets->list[ii].col;
-        for (int p = AT->p[j].start; p < AT->p[j].end; ++p)
+        for (int64_t p = AT->p[j].start; p < AT->p[j].end; ++p)
         {
             int i = AT->i[p];
             bool lhs_inf = HAS_TAG(row_tags[i], R_TAG_LHS_INF);

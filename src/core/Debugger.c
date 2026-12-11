@@ -398,7 +398,7 @@ void verify_row_tags(const Constraints *constraints)
 static void verify_CSR_matrix(const Matrix *A, bool compressed)
 {
     size_t i, nnz;
-    int j;
+    int64_t j;
 
     PSLP_ASSERT(A->n_alloc >= A->nnz);
 
@@ -455,7 +455,7 @@ bool verify_A_and_AT_consistency(const Matrix *A, const Matrix *AT)
     PSLP_ASSERT(real_AT->nnz == AT->nnz);
 
     size_t i;
-    int j, k, start_AT, end_AT, start_real_AT, end_real_AT;
+    int64_t j, k, start_AT, end_AT, start_real_AT, end_real_AT;
 
     // check that values are consistent
     for (i = 0; i < AT->m; ++i)
@@ -486,7 +486,7 @@ bool verify_A_and_AT_consistency(const Matrix *A, const Matrix *AT)
 
 static void verify_no_inactive_cols(const Matrix *A, ColTag *col_tags)
 {
-    int start, end, j;
+    int64_t start, end, j;
     size_t i;
     for (i = 0; i < A->m; ++i)
     {
@@ -530,7 +530,7 @@ void verify_P(const Problem *prob, bool compressed)
     const ColTag *col_tags = constraints->col_tags;
     const int *P_row_sizes = constraints->state->P_row_sizes;
     size_t k;
-    int j;
+    int64_t j;
 
     if (P == NULL)
     {
@@ -562,7 +562,8 @@ void verify_P(const Problem *prob, bool compressed)
 void verify_locks(const Matrix *AT, const Lock *locks, const ColTag *col_tags,
                   const RowTag *row_tags)
 {
-    int up, down, i, row;
+    int up, down, row;
+    int64_t i;
     size_t n_cols, col;
     n_cols = AT->m;
     double Aik;
@@ -688,8 +689,8 @@ void verify_row_and_col_sizes(const Constraints *constraints)
             PSLP_ASSERT(col_sizes[i] == SIZE_INACTIVE_COL);
             if (AT->p[i].start != AT->p[i].end)
             {
-                printf("AT->p[%d].start = %d\n", i, AT->p[i].start);
-                printf("AT->p[%d].end = %d\n", i, AT->p[i].end);
+                printf("AT->p[%d].start = %lld\n", i, (long long) AT->p[i].start);
+                printf("AT->p[%d].end = %lld\n", i, (long long) AT->p[i].end);
             }
             PSLP_ASSERT(AT->p[i].start == AT->p[i].end);
         }
@@ -872,7 +873,7 @@ void print_matrix(const Matrix *A)
 {
     for (int i = 0; i < A->m; i++)
     {
-        int k = A->p[i].start;
+        int64_t k = A->p[i].start;
 
         for (int j = 0; j < A->n; j++)
         {

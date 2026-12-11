@@ -89,7 +89,7 @@ static bool rd_matches(const RdChain *ch, const double *sides_in, const Matrix *
         {
             return false;
         }
-        for (int q = A->p[r].start; q < A->p[r].end; ++q)
+        for (int64_t q = A->p[r].start; q < A->p[r].end; ++q)
         {
             if (A->x[q] == 0.0 || dense[A->i[q]] != A->x[q]) return false;
             if (q > A->p[r].start && A->i[q - 1] >= A->i[q]) return false;

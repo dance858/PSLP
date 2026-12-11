@@ -34,8 +34,8 @@
 typedef struct RowSlots
 {
     int *cap; /* [m] room reserved for each row, owned by the caller */
-    int tail_base;
-    int tail_next;
+    int64_t tail_base;
+    int64_t tail_next;
 } RowSlots;
 
 /* Sets the slots from the layout of M, whose rows must be contiguous and in

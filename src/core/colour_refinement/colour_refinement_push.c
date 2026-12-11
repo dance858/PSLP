@@ -73,8 +73,8 @@ static void push_chunk(void *context, int chunk, int thread)
         int line = from->changed[ii];
         int old_class = from->changed_old_class[ii];
         int new_class = from->class_id[line];
-        int line_end = from->p[line].end;
-        for (int idx = from->p[line].start; idx < line_end; ++idx)
+        int64_t line_end = from->p[line].end;
+        for (int64_t idx = from->p[line].start; idx < line_end; ++idx)
         {
             int other = from->i[idx];
             uint64_t bits = value_bits(from->x[idx]);
@@ -120,8 +120,8 @@ void refine_push(const RefineSide *from, RefineSide *to, RefineWorkspace *work,
             int line = from->changed[ii];
             int old_class = from->changed_old_class[ii];
             int new_class = from->class_id[line];
-            int line_end = from->p[line].end;
-            for (int idx = from->p[line].start; idx < line_end; ++idx)
+            int64_t line_end = from->p[line].end;
+            for (int64_t idx = from->p[line].start; idx < line_end; ++idx)
             {
                 int other = from->i[idx];
                 uint64_t bits = value_bits(from->x[idx]);

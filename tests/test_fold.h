@@ -1128,7 +1128,7 @@ static FoldTestLP folded_lp(const FoldApplyResult *r)
     for (int i = 0; i < p.m; i++)
     {
         p.Ap[i] = pos;
-        for (int k = B->p[i].start; k < B->p[i].end; k++)
+        for (int64_t k = B->p[i].start; k < B->p[i].end; k++)
         {
             p.Ai[pos] = B->i[k];
             p.Ax[pos] = B->x[k];
