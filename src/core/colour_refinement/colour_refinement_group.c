@@ -125,8 +125,8 @@ static void choose_keepers(RefineSide *side, RefineWorkspace *work,
     int *group_class = work->group_class;
     int n_new_classes = 0;
     int n_changed_lines = 0;
-    int n_changed_entries = 0;
-    int singleton_entries = 0;
+    int64_t n_changed_entries = 0;
+    int64_t singleton_entries = 0;
     for (int group = first_group; group < end_group; ++group)
     {
         const RefineCandidate *first = candidates + group_first[group];
@@ -143,7 +143,7 @@ static void choose_keepers(RefineSide *side, RefineWorkspace *work,
             group_class[group] = NEW_CLASS;
             n_new_classes++;
             n_changed_lines += group_size[group];
-            n_changed_entries += group_size[group] * line_entries;
+            n_changed_entries += (int64_t) group_size[group] * line_entries;
         }
 
         /* the group is alone in its class */

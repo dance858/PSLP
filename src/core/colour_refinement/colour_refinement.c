@@ -175,7 +175,7 @@ static void count_chunk(void *context, int chunk, int thread)
     }
 
     const int *other_class = pass->other_class;
-    int entries = 0;
+    int64_t entries = 0;
     for (int line = start; line < end; ++line)
     {
         /* every stored signature is even between half-rounds */
@@ -320,7 +320,7 @@ static void collect_candidates(RegroupPass *pass, ThreadPool *pool)
 
     memset(work->bucket_counts, 0,
            (size_t) n_chunks * (size_t) work->n_buckets * sizeof(int));
-    memset(work->chunk_entries, 0, (size_t) n_chunks * sizeof(int));
+    memset(work->chunk_entries, 0, (size_t) n_chunks * sizeof(int64_t));
 
     /* run count_chunk on chunks in parallel */
     thread_pool_run(pool, count_chunk, pass, n_chunks);
@@ -329,7 +329,7 @@ static void collect_candidates(RegroupPass *pass, ThreadPool *pool)
         work->bucket_counts, n_chunks, work->n_buckets, work->bucket_offsets);
     thread_pool_run(pool, scatter_chunk, pass, n_chunks);
 
-    int entries = 0;
+    int64_t entries = 0;
     for (int chunk = 0; chunk < n_chunks; ++chunk)
     {
         entries += work->chunk_entries[chunk];
@@ -385,8 +385,8 @@ static bool regroup(ColourRefinement *refine, RefineSide *side,
        lines consecutive positions. */
     int next_class = side->n_classes;
     int n_changed = 0;
-    int changed_entries = 0;
-    int singleton_entries = 0;
+    int64_t changed_entries = 0;
+    int64_t singleton_entries = 0;
     for (int ii = 0; ii < work->n_buckets; ++ii)
     {
         RefineBucket *bucket = work->buckets + ii;
@@ -423,10 +423,10 @@ static bool start_side(ColourRefinement *refine, RefineSide *side,
 
 /* Sum of the entries of the lines that are not the lowest member of their
    class. 'seen' is scratch with n_classes entries. */
-static int duplicate_entries(const RefineSide *side, int *seen)
+static int64_t duplicate_entries(const RefineSide *side, int *seen)
 {
     memset(seen, 0, (size_t) side->n_classes * sizeof(int));
-    int entries = 0;
+    int64_t entries = 0;
     for (int line = 0; line < side->n_lines; ++line)
     {
         if (seen[side->class_id[line]])
@@ -630,7 +630,8 @@ static RefineWorkspace *workspace_new(int max_lines, int n_threads)
     work->max_chunks = thread_pool_chunk_count(n_threads, max_lines, 1);
     work->chunk_bounds =
         (int *) ps_malloc((size_t) work->max_chunks + 1, sizeof(int));
-    work->chunk_entries = (int *) ps_malloc((size_t) work->max_chunks, sizeof(int));
+    work->chunk_entries =
+        (int64_t *) ps_malloc((size_t) work->max_chunks, sizeof(int64_t));
     work->bucket_counts = (int *) ps_malloc(
         (size_t) work->max_chunks * (size_t) work->max_buckets, sizeof(int));
     work->bucket_offsets =
@@ -677,7 +678,7 @@ ColourRefinement *colour_refinement_new(const Matrix *A, const Matrix *AT,
         return NULL;
     }
     refine->pool = pool;
-    refine->nnz = (int) A->nnz;
+    refine->nnz = (int64_t) A->nnz;
     int max_lines = (int) (A->m > A->n ? A->m : A->n);
     refine->rows = side_new(A);
     refine->cols = side_new(AT);

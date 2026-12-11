@@ -67,7 +67,7 @@ typedef struct ColourRefinementStats
     /* Sum over the classes of both sides of (size - 1) times the entries of a
        member line: the entries that duplicate those of another line of the
        class. */
-    int duplicate_entries;
+    int64_t duplicate_entries;
 } ColourRefinementStats;
 
 /* State and scratch for A and its transpose. A has at least one entry. Keeps

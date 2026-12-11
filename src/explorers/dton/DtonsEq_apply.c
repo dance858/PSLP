@@ -49,7 +49,7 @@ static inline void dton_log_push(DtonWorkspace *dton_work, int target_index, int
         return;
     }
     DtonTarget *target = dton_work->targets.list + target_index;
-    int pos = target->log_end++;
+    int64_t pos = target->log_end++;
     assert(pos < dton_work->log.cap);
     dton_work->log.row[pos] = row;
     dton_work->log.val[pos] = val;
@@ -78,7 +78,7 @@ static bool dton_merge_pays_off(const DtonWorkspace *dton_work, double affected_
 /* Gives each changed surviving column its segment of the change log. On entry
    its log_end holds the number of tuples the segment must have room for. False
    if the log cannot be grown. */
-static bool dton_log_layout(DtonWorkspace *dton_work, int log_len)
+static bool dton_log_layout(DtonWorkspace *dton_work, int64_t log_len)
 {
     DtonLog *change_log = &dton_work->log;
     if (log_len > change_log->cap)
@@ -91,11 +91,11 @@ static bool dton_log_layout(DtonWorkspace *dton_work, int log_len)
         change_log->cap = log_len;
     }
 
-    int log_start = 0;
+    int64_t log_start = 0;
     for (int ii = 0; ii < dton_work->targets.n_targets; ++ii)
     {
         DtonTarget *target = dton_work->targets.list + ii;
-        int room = target->log_end;
+        int64_t room = target->log_end;
         target->log_start = log_start;
         target->log_end = log_start;
         log_start += room;
@@ -259,7 +259,7 @@ static void dton_collect_targets(Problem *prob, DtonWorkspace *dton_work)
     /* Collect the columns that eliminated columns are mapped onto (the only
        surviving columns that change this round). */
     double affected_nnz = 0.0;
-    int log_len = 0;
+    int64_t log_len = 0;
     targets->n_targets = 0;
     for (int idx = 0; idx < substs->n_recs; ++idx)
     {
@@ -410,7 +410,7 @@ static bool dton_merge_into_AT(Problem *prob, DtonWorkspace *dton_work)
         if (!matrix_update_row(AT, &dton_work->AT_slots, target->col,
                                change_log->row + target->log_start,
                                change_log->val + target->log_start,
-                               target->log_end - target->log_start, row_tags,
+                               (int) (target->log_end - target->log_start), row_tags,
                                R_TAG_INACTIVE))
         {
             /* if the merge fails for one column (ie., one row of AT), we must
