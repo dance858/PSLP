@@ -342,7 +342,8 @@ Presolver *new_presolver_from_problem(const ProblemData *problem,
     size_t Pnnz = problem->Pnnz;
 
     /* very basic validation */
-    if (nnz > (size_t) INT_MAX || Pnnz > (size_t) INT_MAX ||
+    if (nnz > (size_t) INT_MAX || m > (size_t) INT_MAX || n > (size_t) INT_MAX ||
+        Pnnz > (size_t) INT_MAX ||
         (Pnnz > 0 && (Px == NULL || Pi == NULL || Pp == NULL)))
     {
         return NULL;
