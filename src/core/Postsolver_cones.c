@@ -20,6 +20,7 @@
 #include "Constraints.h"
 #include "Matrix.h"
 #include "dVec.h"
+#include "i64Vec.h"
 #include "iVec.h"
 #include "u16Vec.h"
 #include <assert.h>
@@ -59,7 +60,7 @@ void save_retrieval_rotated_to_p(PostsolveInfo *info, const Constraints *constra
     }
     assert(n_saved == n_tails);
     (void) n_saved; // only used by the assert
-    iVec_append(info->starts, (int) info->indices->len);
+    i64Vec_append(info->starts, (int64_t) info->indices->len);
     assert(info->starts->len == info->type->len + 1);
     assert(info->indices->len == info->vals->len);
 }

@@ -34,6 +34,7 @@
 struct u16Vec;
 struct dVec;
 struct iVec;
+struct i64Vec;
 struct Constraints;
 
 typedef uint16_t ReductionType;
@@ -78,7 +79,7 @@ typedef struct PostsolveInfo
 
     // contains the start index of the information required to undo a
     // reduction
-    struct iVec *starts;
+    struct i64Vec *starts;
 
     // indices and vals contain the information required to undo a reduction
     struct iVec *indices;

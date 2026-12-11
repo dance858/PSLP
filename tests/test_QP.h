@@ -16,6 +16,7 @@
 #include "State.h"
 #include "Workspace.h"
 #include "dVec.h"
+#include "i64Vec.h"
 #include "iVec.h"
 #include "kkt.h"
 #include "minunit.h"
