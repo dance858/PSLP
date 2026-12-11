@@ -253,7 +253,7 @@ static void retrieve_sub_col_dual_ray(Solution *sol, int k, const int *cols,
 
 static void retrieve_fix_col_inf_dual_ray(Solution *sol, const FixedColInfRecord *r)
 {
-    int i, j, pos;
+    int i, j;
     double coeff = 0;
     double val, side;
     int n_rows = r->n_rows;
@@ -262,7 +262,7 @@ static void retrieve_fix_col_inf_dual_ray(Solution *sol, const FixedColInfRecord
     int col = r->col;
     assert(sol->x[col] == COL_NOT_RETRIEVED);
 
-    pos = 0;
+    int64_t pos = 0;
     for (i = 0; i < n_rows; ++i)
     {
         // a ray has no right-hand side, so row.side is not used
@@ -383,8 +383,8 @@ void postsolver_run_primal_infeas_ray(const PostsolveInfo *info, Solution *sol,
         }
         else if (type == FIXED_COL_INF)
         {
-            FixedColInfRecord r =
-                decode_fixed_col_inf(indices + start, vals + start, len);
+            FixedColInfRecord r = decode_fixed_col_inf(indices + start, vals + start,
+                                                       starts[i + 1] - start);
             retrieve_fix_col_inf_primal_ray(sol, &r);
         }
         else if (type == PARALLEL_COL)
@@ -552,8 +552,8 @@ void postsolver_run_dual_infeas_ray(const PostsolveInfo *info, Solution *sol,
         }
         else if (type == FIXED_COL_INF)
         {
-            FixedColInfRecord r =
-                decode_fixed_col_inf(indices + start, vals + start, len);
+            FixedColInfRecord r = decode_fixed_col_inf(indices + start, vals + start,
+                                                       starts[i + 1] - start);
             retrieve_fix_col_inf_dual_ray(sol, &r);
         }
         else if (type == PARALLEL_COL)

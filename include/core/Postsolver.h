@@ -221,7 +221,8 @@ typedef struct FixedColInfRow
 
 /* Returns the row at offset *pos of r's row area and advances *pos to the
    next row. Start from *pos = 0 and call n_rows times. */
-static inline FixedColInfRow fixed_col_inf_row(const FixedColInfRecord *r, int *pos)
+static inline FixedColInfRow fixed_col_inf_row(const FixedColInfRecord *r,
+                                               int64_t *pos)
 {
     FixedColInfRow row;
     row.len = r->row_indices[*pos];
@@ -233,7 +234,7 @@ static inline FixedColInfRow fixed_col_inf_row(const FixedColInfRecord *r, int *
 }
 
 static inline FixedColInfRecord
-decode_fixed_col_inf(const int *indices, const double *vals, int record_len)
+decode_fixed_col_inf(const int *indices, const double *vals, int64_t record_len)
 {
     FixedColInfRecord r;
     assert(record_len >= 2);
@@ -247,7 +248,7 @@ decode_fixed_col_inf(const int *indices, const double *vals, int record_len)
 
 #ifndef NDEBUG
     // the rows must fill the record exactly
-    int pos = 0;
+    int64_t pos = 0;
     for (int i = 0; i < r.n_rows; ++i)
     {
         assert(pos < record_len - 2);

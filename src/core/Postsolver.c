@@ -173,7 +173,7 @@ static void retrieve_sub_col_dton(Solution *sol, const SubColDtonRecord *r)
 
 static void retrieve_fix_col_inf(Solution *sol, const FixedColInfRecord *r)
 {
-    int i, j, pos;
+    int i, j;
     double coeff = 0;
     double val, side;
     int n_rows = r->n_rows;
@@ -183,7 +183,7 @@ static void retrieve_fix_col_inf(Solution *sol, const FixedColInfRecord *r)
     assert(sol->x[col] == COL_NOT_RETRIEVED);
     assert(sol->z[col] == COL_NOT_RETRIEVED);
 
-    pos = 0;
+    int64_t pos = 0;
     for (i = 0; i < n_rows; ++i)
     {
         FixedColInfRow row = fixed_col_inf_row(r, &pos);
@@ -502,8 +502,8 @@ void postsolver_run(const PostsolveInfo *info, Solution *sol, const double *x,
         }
         else if (type == FIXED_COL_INF)
         {
-            FixedColInfRecord r =
-                decode_fixed_col_inf(indices + start, vals + start, len);
+            FixedColInfRecord r = decode_fixed_col_inf(indices + start, vals + start,
+                                                       starts[i + 1] - start);
             retrieve_fix_col_inf(sol, &r);
         }
         else if (type == PARALLEL_COL)
