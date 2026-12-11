@@ -341,12 +341,9 @@ Presolver *new_presolver_from_problem(const ProblemData *problem,
     const int *Pp = problem->Pp;
     size_t Pnnz = problem->Pnnz;
 
-    /* very basic validation: row and column indices are ints */
-    if (m > (size_t) INT_MAX || n > (size_t) INT_MAX)
-    {
-        return NULL;
-    }
-    if (nnz > (size_t) INT_MAX || Pnnz > (size_t) INT_MAX ||
+    /* very basic validation */
+    if (nnz > (size_t) INT_MAX || m > (size_t) INT_MAX || n > (size_t) INT_MAX ||
+        Pnnz > (size_t) INT_MAX ||
         (Pnnz > 0 && (Px == NULL || Pi == NULL || Pp == NULL)))
     {
         return NULL;
