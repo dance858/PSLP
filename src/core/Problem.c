@@ -35,6 +35,7 @@ Problem *new_problem(Constraints *constraints, Objective *obj)
 
     problem->constraints = constraints;
     problem->obj = obj;
+    problem->row_pointers_64 = false;
 
     return problem;
 }

@@ -38,6 +38,8 @@ typedef struct Problem
 {
     struct Constraints *constraints;
     Objective *obj;
+    /* The row pointers of A were given, and are returned, as 64-bit. */
+    bool row_pointers_64;
 } Problem;
 
 /* Constructor and destructor */

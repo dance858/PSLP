@@ -3,6 +3,7 @@
 #include <cassert>
 #include <iostream>
 #include <limits>
+#include <vector>
 
 // run affiro presolver test in C++
 int main()
@@ -89,6 +90,17 @@ int main()
               << " non-zeros, P has " << presolver_qp->reduced_prob->Pnnz
               << " non-zeros after presolving." << std::endl;
     free_presolver(presolver_qp);
+
+    // the QP again with 64-bit row pointers of A
+    std::vector<int64_t> Ap64(Ap, Ap + n_rows + 1);
+    problem.Ap = NULL;
+    problem.Ap64 = Ap64.data();
+    Presolver *presolver_wide = new_presolver_from_problem(&problem, stgs);
+    assert(presolver_wide != nullptr && "64-bit presolver initialization failed");
+    status = run_presolver(presolver_wide);
+    assert(presolver_wide->reduced_prob->Ap == nullptr &&
+           presolver_wide->reduced_prob->Ap64 != nullptr);
+    free_presolver(presolver_wide);
 
     free_settings(stgs);
 

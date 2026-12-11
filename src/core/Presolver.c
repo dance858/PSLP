@@ -322,6 +322,19 @@ Presolver *new_presolver(const double *Ax, const int *Ai, const int *Ap, size_t 
     return new_presolver_from_problem(&problem, stgs);
 }
 
+/* Returns a 64-bit copy of the row pointers, or NULL if the allocation
+   fails. The caller frees it. */
+static inline int64_t *widen_row_pointers(const int *Ap, size_t n_rows)
+{
+    int64_t *widened = (int64_t *) ps_malloc(n_rows + 1, sizeof(int64_t));
+    if (!widened) return NULL;
+    for (size_t ii = 0; ii <= n_rows; ++ii)
+    {
+        widened[ii] = Ap[ii];
+    }
+    return widened;
+}
+
 Presolver *new_presolver_from_problem(const ProblemData *problem,
                                       const Settings *stgs)
 {
@@ -342,8 +355,9 @@ Presolver *new_presolver_from_problem(const ProblemData *problem,
     size_t Pnnz = problem->Pnnz;
 
     /* very basic validation */
-    if (nnz > (size_t) INT_MAX || m > (size_t) INT_MAX || n > (size_t) INT_MAX ||
-        Pnnz > (size_t) INT_MAX ||
+    if ((Ap == NULL && problem->Ap64 == NULL) ||
+        (Ap != NULL && nnz > (size_t) INT_MAX) || m > (size_t) INT_MAX ||
+        n > (size_t) INT_MAX || Pnnz > (size_t) INT_MAX ||
         (Pnnz > 0 && (Px == NULL || Pi == NULL || Pp == NULL)))
     {
         return NULL;
@@ -444,11 +458,13 @@ Presolver *new_presolver_from_problem(const ProblemData *problem,
     //  Build A, the row tags, the bounds with the column tags, and AT
     // ---------------------------------------------------------------------------
     /* The passes over the input read 64-bit row pointers. */
-    int64_t *row_pointers = (int64_t *) ps_malloc(n_rows + 1, sizeof(int64_t));
-    if (!row_pointers) goto cleanup;
-    for (size_t ii = 0; ii <= n_rows; ++ii)
+    const int64_t *row_pointers = problem->Ap64;
+    int64_t *widened = NULL;
+    if (Ap != NULL)
     {
-        row_pointers[ii] = Ap[ii];
+        widened = widen_row_pointers(Ap, n_rows);
+        if (!widened) goto cleanup;
+        row_pointers = widened;
     }
 
     clock_gettime(CLOCK_MONOTONIC, &row_differencing_timer.start);
@@ -464,7 +480,7 @@ Presolver *new_presolver_from_problem(const ProblemData *problem,
         A = matrix_new_parallel(Ax, Ai, row_pointers, n_rows, n_cols, nnz,
                                 work->pool);
     }
-    PS_FREE(row_pointers);
+    PS_FREE(widened);
     if (!A) goto cleanup;
     nnz_row_differencing =
         work->row_differencing ? work->row_differencing->nnz_removed : 0;
@@ -550,6 +566,7 @@ Presolver *new_presolver_from_problem(const ProblemData *problem,
     presolver->sol = NULL; /* allocated by the first postsolve call */
     presolver->stgs = stgs;
     presolver->prob = new_problem(constraints, obj);
+    presolver->prob->row_pointers_64 = (Ap == NULL);
     presolver->stats = init_stats(n_rows, n_cols, nnz);
     presolver->stats->nnz_removed_trivial =
         nnz - nnz_row_differencing - nnz_stripped;
@@ -840,6 +857,31 @@ run_medium_explorers(Problem *prob, const Settings *stgs, PresolveStats *stats)
     return status;
 }
 
+/* Fills the row pointers of the reduced problem, in the field the input
+   used. */
+static inline void populate_row_pointers(ProblemData *reduced_prob, const Matrix *A,
+                                         bool row_pointers_64)
+{
+    if (row_pointers_64)
+    {
+        int64_t *Ap64 = (int64_t *) malloc((A->m + 1) * sizeof(int64_t));
+        for (size_t ii = 0; ii < A->m + 1; ii++)
+        {
+            Ap64[ii] = A->p[ii].start;
+        }
+        reduced_prob->Ap64 = Ap64;
+    }
+    else
+    {
+        int *Ap = (int *) malloc((A->m + 1) * sizeof(int));
+        for (int i = 0; i < A->m + 1; i++)
+        {
+            Ap[i] = (int) A->p[i].start;
+        }
+        reduced_prob->Ap = Ap;
+    }
+}
+
 static void populate_presolved_problem(Presolver *presolver)
 {
     ProblemData *reduced_prob = presolver->reduced_prob;
@@ -869,12 +911,7 @@ static void populate_presolved_problem(Presolver *presolver)
     reduced_prob->lbs = lbs;
     reduced_prob->ubs = ubs;
 
-    int *Ap = (int *) malloc((A->m + 1) * sizeof(int));
-    for (int i = 0; i < A->m + 1; i++)
-    {
-        Ap[i] = (int) A->p[i].start;
-    }
-    reduced_prob->Ap = Ap;
+    populate_row_pointers(reduced_prob, A, presolver->prob->row_pointers_64);
 
     /* For an LP the arrays of P stay NULL and Pnnz stays 0. */
     const Matrix *P = presolver->prob->obj->P;
@@ -901,10 +938,12 @@ static void populate_presolved_problem(Presolver *presolver)
 static void free_reduced_problem_arrays(ProblemData *reduced_prob)
 {
     free((void *) reduced_prob->Ap);
+    free((void *) reduced_prob->Ap64);
     free((void *) reduced_prob->Pp);
     free((void *) reduced_prob->lbs);
     free((void *) reduced_prob->ubs);
     reduced_prob->Ap = NULL;
+    reduced_prob->Ap64 = NULL;
     reduced_prob->Pp = NULL;
     reduced_prob->lbs = NULL;
     reduced_prob->ubs = NULL;
@@ -1094,10 +1133,11 @@ PresolveStatus run_presolver(Presolver *presolver)
 void free_presolver_reduced_problem(Presolver *presolver)
 {
 
-    // 'Ap' is non-null when 'run_presolver' has populated the reduced problem.
-    // Bailing out here keeps this function safe to call before a successful
-    // presolve.
-    if (!presolver || !presolver->reduced_prob || !presolver->reduced_prob->Ap)
+    // The row pointers are non-null when 'run_presolver' has populated the
+    // reduced problem. Bailing out here keeps this function safe to call before
+    // a successful presolve.
+    if (!presolver || !presolver->reduced_prob ||
+        (!presolver->reduced_prob->Ap && !presolver->reduced_prob->Ap64))
     {
         return;
     }

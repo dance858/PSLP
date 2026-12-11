@@ -35,11 +35,13 @@
 #ifdef __cplusplus
 #include <cstdbool>
 #include <cstddef> // size_t
+#include <cstdint> // int64_t
 extern "C"
 {
 #else
 #include <stdbool.h>
 #include <stddef.h> // size_t
+#include <stdint.h> // int64_t
 #endif
 
 #include "PSLP_status.h"
@@ -144,7 +146,9 @@ extern "C"
        'free_presolver' is called. The user must not modify or free them. */
     typedef struct
     {
-        /* CSR format of a matrix A of size m x n with nnz non-zeros */
+        /* CSR format of a matrix A of size m x n with nnz non-zeros. The row
+           pointers are given either in Ap or, with Ap == NULL, in Ap64 (see
+           below). */
         const double *Ax;
         const int *Ai;
         const int *Ap;
@@ -182,6 +186,11 @@ extern "C"
            form and order, with lhs = rhs = r on their rows. */
         const ConeBlock *cones;
         size_t n_cones;
+
+        /* 64-bit row pointers of A, read only when Ap is NULL. With Ap64, nnz
+           may exceed INT_MAX. The reduced problem returns its row pointers in
+           the field the input used, and the other one is NULL. */
+        const int64_t *Ap64;
     } ProblemData;
 
     /* struct corresponding to the presolver:
@@ -212,8 +221,9 @@ extern "C"
     /* Initialize presolver, allocate memory, and build internal data structures.
        The presolver maintains internal deep copies of all arrays of 'problem'.
        The user is responsible for freeing the presolver using 'free_presolver'.
-       'nnz' and 'Pnnz' can be at most INT_MAX. The 'obj_offset' of 'problem'
-       is carried over to the reduced problem.
+       'Pnnz' can be at most INT_MAX, and so can 'nnz' unless the row pointers
+       are given in 'Ap64'. The 'obj_offset' of 'problem' is carried over to
+       the reduced problem.
 
        The CSR structure of A and P is assumed to be valid (sorted column
        indices, no duplicates, consistent row pointers). The function returns
