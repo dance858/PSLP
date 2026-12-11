@@ -72,6 +72,10 @@ In addition, `map_original_sol_to_reduced()` maps a primal-dual point of the
 original LP to the reduced LP, e.g. to warm start a solver on the reduced
 problem from a solution of the original one. See `PSLP_API.h` for details.
 
+A constraint matrix with more than `INT_MAX` nonzeros is given with 64-bit row
+pointers: leave `Ap` unset and pass them in `Ap64`. The reduced problem then
+returns its row pointers in `Ap64` as well.
+
 Detailed descriptions of each function and all associated data structures are
 documented in the `PSLP` folder. A slightly outdated video tutorial is available [here](https://www.youtube.com/watch?v=ASYi21eCB-8).
 

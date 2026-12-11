@@ -332,6 +332,85 @@ static char *test_07_presolver()
     mu_assert("too many columns should be rejected",
               new_presolver(Ax, Ai, Ap, 1, too_many, 1, lhs, rhs, lbs, ubs, c,
                             stgs) == NULL);
+
+    PS_FREE(stgs);
+    return 0;
+}
+
+/* The same LP given with int row pointers and with 64-bit row pointers. The
+   reduced problems agree, each returns its row pointers in the field its
+   input used, and postsolve gives the same point (for the 64-bit one after
+   the reduced problem is freed). */
+static char *test_08_presolver()
+{
+    /* Three dense inequalities in x0, x1, x2, and x3 fixed by a singleton row. */
+    double Ax[] = {1, 1, 1, 1, 1, -1, 2, 2, 1, -1, 1};
+    int Ai[] = {0, 1, 2, 3, 0, 1, 2, 0, 1, 2, 3};
+    int Ap[] = {0, 4, 7, 10, 11};
+    int64_t Ap64[] = {0, 4, 7, 10, 11};
+    double lhs[] = {-INF, -2, -INF, 1};
+    double rhs[] = {5, INF, 3, 1};
+    double lbs[] = {0, 0, 0, 0};
+    double ubs[] = {5, 5, 5, 5};
+    double c[] = {-1, -2, -3, 1};
+
+    Settings *stgs = default_settings();
+    stgs->verbose = false;
+    ProblemData problem = {.Ax = Ax,
+                           .Ai = Ai,
+                           .Ap = Ap,
+                           .m = 4,
+                           .n = 4,
+                           .nnz = 11,
+                           .lhs = lhs,
+                           .rhs = rhs,
+                           .c = c,
+                           .lbs = lbs,
+                           .ubs = ubs};
+    Presolver *narrow = new_presolver_from_problem(&problem, stgs);
+    problem.Ap = NULL;
+    problem.Ap64 = Ap64;
+    Presolver *wide = new_presolver_from_problem(&problem, stgs);
+    mu_assert("presolvers", narrow != NULL && wide != NULL);
+    mu_assert("reduced", run_presolver(narrow) == REDUCED);
+    mu_assert("reduced with 64-bit row pointers", run_presolver(wide) == REDUCED);
+
+    const ProblemData *a = narrow->reduced_prob;
+    const ProblemData *b = wide->reduced_prob;
+    mu_assert("int row pointers out", a->Ap != NULL && a->Ap64 == NULL);
+    mu_assert("64-bit row pointers out", b->Ap == NULL && b->Ap64 != NULL);
+    mu_assert("sizes", a->m > 0 && a->m == b->m && a->n == b->n && a->nnz == b->nnz);
+    for (size_t i = 0; i <= a->m; ++i)
+    {
+        mu_assert("row pointers", (int64_t) a->Ap[i] == b->Ap64[i]);
+    }
+    mu_assert("entries", memcmp(a->Ai, b->Ai, a->nnz * sizeof(int)) == 0 &&
+                             memcmp(a->Ax, b->Ax, a->nnz * sizeof(double)) == 0);
+
+    double x[4] = {1, 2, 3, 4};
+    double y[4] = {-1, 1, -2, 2};
+    double z[4] = {-1, 1, -2, 2};
+    free_presolver_reduced_problem(wide);
+    mu_assert("released", wide->reduced_prob->Ap64 == NULL);
+    mu_assert("postsolve", postsolve(narrow, x, y, z) && postsolve(wide, x, y, z));
+    mu_assert("same point",
+              memcmp(narrow->sol->x, wide->sol->x, 4 * sizeof(double)) == 0 &&
+                  memcmp(narrow->sol->y, wide->sol->y, 4 * sizeof(double)) == 0 &&
+                  memcmp(narrow->sol->z, wide->sol->z, 4 * sizeof(double)) == 0);
+    free_presolver(narrow);
+    free_presolver(wide);
+
+    /* More than INT_MAX entries need the 64-bit row pointers. Nothing is
+       read before the size is refused. */
+    problem.Ap = Ap;
+    problem.Ap64 = NULL;
+    problem.nnz = (size_t) INT_MAX + 1;
+    mu_assert("too many entries for int row pointers",
+              new_presolver_from_problem(&problem, stgs) == NULL);
+    problem.Ap = NULL;
+    problem.nnz = 11;
+    mu_assert("no row pointers", new_presolver_from_problem(&problem, stgs) == NULL);
+
     PS_FREE(stgs);
     return 0;
 }
@@ -346,6 +425,7 @@ static const char *all_tests_presolver()
     mu_run_test(test_05_presolver, counter_presolver);
     mu_run_test(test_06_presolver, counter_presolver);
     mu_run_test(test_07_presolver, counter_presolver);
+    mu_run_test(test_08_presolver, counter_presolver);
     return 0;
 }
 
