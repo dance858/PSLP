@@ -249,11 +249,11 @@ void thread_pool_run(ThreadPool *pool, ThreadPoolChunkFunction function,
     run_chunks(pool, 0);
 }
 
-int thread_pool_chunk_count(int n_threads, int n_items, int items_per_chunk)
+int thread_pool_chunk_count(int n_threads, int64_t n_items, int items_per_chunk)
 {
     int by_threads = 8 * n_threads;
-    int by_items = n_items / items_per_chunk + 1;
-    return by_threads < by_items ? by_threads : by_items;
+    int64_t by_items = n_items / items_per_chunk + 1;
+    return by_threads < by_items ? by_threads : (int) by_items;
 }
 
 void thread_pool_chunk_bounds(int n_items, int n_chunks, int *bounds)
@@ -264,13 +264,13 @@ void thread_pool_chunk_bounds(int n_items, int n_chunks, int *bounds)
     }
 }
 
-void thread_pool_chunk_bounds_by_prefix(const int *prefix, int n_items, int n_chunks,
-                                        int *bounds)
+void thread_pool_chunk_bounds_by_prefix(const int64_t *prefix, int n_items,
+                                        int n_chunks, int *bounds)
 {
     bounds[0] = 0;
     for (int ii = 1; ii < n_chunks; ++ii)
     {
-        int goal = (int) ((int64_t) prefix[n_items] * ii / n_chunks);
+        int64_t goal = prefix[n_items] * ii / n_chunks;
         int lo = 0, hi = n_items;
         while (lo < hi)
         {

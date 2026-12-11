@@ -134,16 +134,16 @@ static char *test_2_matrix()
 static char *test_20_matrix()
 {
     int Ai[] = {0, 2, 1};
-    int Ap[] = {0, 2, 3};
+    int64_t Ap[] = {0, 2, 3};
     mu_assert("valid", matrix_valid_csr_input(Ai, Ap, 2, 3, 3));
 
-    int Ap_empty[] = {0, 0, 0};
+    int64_t Ap_empty[] = {0, 0, 0};
     mu_assert("empty", matrix_valid_csr_input(NULL, Ap_empty, 2, 3, 0));
 
-    int Ap_first[] = {1, 2, 3};
+    int64_t Ap_first[] = {1, 2, 3};
     mu_assert("Ap[0] != 0", !matrix_valid_csr_input(Ai, Ap_first, 2, 3, 3));
 
-    int Ap_decreasing[] = {0, 2, 1};
+    int64_t Ap_decreasing[] = {0, 2, 1};
     mu_assert("decreasing Ap", !matrix_valid_csr_input(Ai, Ap_decreasing, 2, 3, 1));
 
     mu_assert("Ap[m] != nnz", !matrix_valid_csr_input(Ai, Ap, 2, 3, 2));
@@ -239,13 +239,16 @@ static char *test_matrix_new_parallel()
     double *Ax = (double *) ps_malloc(nnz, sizeof(double));
     int *Ai = (int *) ps_malloc(nnz, sizeof(int));
     int *Ap = (int *) ps_malloc(R->m + 1, sizeof(int));
+    int64_t *Ap64 = (int64_t *) ps_malloc(R->m + 1, sizeof(int64_t));
     Ap[0] = 0;
+    Ap64[0] = 0;
     for (size_t i = 0; i < R->m; ++i)
     {
         size_t len = (size_t) (row_range_length(R->p[i]));
         memcpy(Ax + Ap[i], R->x + R->p[i].start, len * sizeof(double));
         memcpy(Ai + Ap[i], R->i + R->p[i].start, len * sizeof(int));
         Ap[i + 1] = Ap[i] + (int) len;
+        Ap64[i + 1] = Ap[i + 1];
     }
     mu_assert("packed rows", (size_t) Ap[R->m] == nnz);
     for (size_t j = 0; j < nnz; j += 7)
@@ -266,7 +269,7 @@ static char *test_matrix_new_parallel()
     {
         ThreadPool *pool = thread_pool_new(n_workers[k]);
         mu_assert("pool", pool != NULL);
-        Matrix *A = matrix_new_parallel(Ax, Ai, Ap, R->m, R->n, nnz, pool);
+        Matrix *A = matrix_new_parallel(Ax, Ai, Ap64, R->m, R->n, nnz, pool);
         mu_assert("parallel copy", A != NULL);
         mu_assert("dimensions", A->m == ref->m && A->n == ref->n &&
                                     A->nnz == ref->nnz &&
@@ -291,6 +294,7 @@ static char *test_matrix_new_parallel()
     PS_FREE(Ax);
     PS_FREE(Ai);
     PS_FREE(Ap);
+    PS_FREE(Ap64);
     return 0;
 }
 

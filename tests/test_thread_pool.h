@@ -71,7 +71,7 @@ static const char *test_pool_chunk_helpers(void)
     mu_assert("even bounds", memcmp(bounds, expected_bounds, sizeof(bounds)) == 0);
 
     /* Item sizes 1, 7, 1, 1: the two chunks split after the heavy item. */
-    int prefix[5] = {0, 1, 8, 9, 10};
+    int64_t prefix[5] = {0, 1, 8, 9, 10};
     thread_pool_chunk_bounds_by_prefix(prefix, 4, 2, bounds);
     mu_assert("bounds by prefix",
               bounds[0] == 0 && bounds[1] == 2 && bounds[2] == 4);

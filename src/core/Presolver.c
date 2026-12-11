@@ -442,15 +442,28 @@ Presolver *new_presolver_from_problem(const ProblemData *problem,
     // ---------------------------------------------------------------------------
     //  Build A, the row tags, the bounds with the column tags, and AT
     // ---------------------------------------------------------------------------
+    /* The passes over the input read 64-bit row pointers. */
+    int64_t *row_pointers = (int64_t *) ps_malloc(n_rows + 1, sizeof(int64_t));
+    if (!row_pointers) goto cleanup;
+    for (size_t ii = 0; ii <= n_rows; ++ii)
+    {
+        row_pointers[ii] = Ap[ii];
+    }
+
     clock_gettime(CLOCK_MONOTONIC, &row_differencing_timer.start);
     if (stgs->row_differencing)
     {
-        A = row_differencing_matrix_new(Ax, Ai, Ap, n_rows, first_cone_row, n_cols,
-                                        nnz, lhs_copy, rhs_copy,
+        A = row_differencing_matrix_new(Ax, Ai, row_pointers, n_rows, first_cone_row,
+                                        n_cols, nnz, lhs_copy, rhs_copy,
                                         &work->row_differencing);
     }
     clock_gettime(CLOCK_MONOTONIC, &row_differencing_timer.end);
-    if (!A) A = matrix_new_parallel(Ax, Ai, Ap, n_rows, n_cols, nnz, work->pool);
+    if (!A)
+    {
+        A = matrix_new_parallel(Ax, Ai, row_pointers, n_rows, n_cols, nnz,
+                                work->pool);
+    }
+    PS_FREE(row_pointers);
     if (!A) goto cleanup;
     nnz_row_differencing =
         work->row_differencing ? work->row_differencing->nnz_removed : 0;

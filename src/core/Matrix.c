@@ -69,7 +69,7 @@ typedef struct
 {
     const double *Ax;
     const int *Ai;
-    const int *Ap;
+    const int64_t *Ap;
     Matrix *A;
     size_t n_zeros[MATRIX_NEW_MAX_CHUNKS];
     int row_bounds[MATRIX_NEW_MAX_CHUNKS + 1];
@@ -79,7 +79,7 @@ static void matrix_new_chunk(void *context, int chunk, int thread)
 {
     (void) thread;
     MatrixNewArgs *args = (MatrixNewArgs *) context;
-    const int *Ap = args->Ap;
+    const int64_t *Ap = args->Ap;
     Matrix *A = args->A;
     int first = args->row_bounds[chunk];
     int last = args->row_bounds[chunk + 1];
@@ -94,15 +94,15 @@ static void matrix_new_chunk(void *context, int chunk, int thread)
     args->n_zeros[chunk] = remove_explicit_zeros(A, first, last);
 }
 
-Matrix *matrix_new_parallel(const double *Ax, const int *Ai, const int *Ap,
+Matrix *matrix_new_parallel(const double *Ax, const int *Ai, const int64_t *Ap,
                             size_t n_rows, size_t n_cols, size_t nnz,
                             ThreadPool *pool)
 {
     Matrix *A = matrix_alloc(n_rows, n_cols, nnz);
     RETURN_PTR_IF_NULL(A, NULL);
     MatrixNewArgs args = {Ax, Ai, Ap, A, {0}, {0}};
-    int n_chunks = thread_pool_chunk_count(thread_pool_n_threads(pool), (int) nnz,
-                                           MATRIX_NEW_NNZ_PER_CHUNK);
+    int n_chunks = thread_pool_chunk_count(thread_pool_n_threads(pool),
+                                           (int64_t) nnz, MATRIX_NEW_NNZ_PER_CHUNK);
     if (n_chunks > MATRIX_NEW_MAX_CHUNKS) n_chunks = MATRIX_NEW_MAX_CHUNKS;
     if ((size_t) n_chunks > n_rows) n_chunks = n_rows > 0 ? (int) n_rows : 1;
     thread_pool_chunk_bounds_by_prefix(Ap, (int) n_rows, n_chunks, args.row_bounds);
@@ -204,7 +204,7 @@ bool matrix_is_symmetric(const Matrix *A)
     return true;
 }
 
-bool matrix_valid_csr_input(const int *Ai, const int *Ap, size_t n_rows,
+bool matrix_valid_csr_input(const int *Ai, const int64_t *Ap, size_t n_rows,
                             size_t n_cols, size_t nnz)
 {
     if (Ap[0] != 0)
@@ -219,7 +219,7 @@ bool matrix_valid_csr_input(const int *Ai, const int *Ap, size_t n_rows,
             return false;
         }
 
-        for (int j = Ap[i]; j < Ap[i + 1]; ++j)
+        for (int64_t j = Ap[i]; j < Ap[i + 1]; ++j)
         {
             if (Ai[j] < 0 || (size_t) Ai[j] >= n_cols ||
                 (j > Ap[i] && Ai[j] <= Ai[j - 1]))
