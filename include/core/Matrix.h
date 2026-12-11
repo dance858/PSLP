@@ -61,7 +61,7 @@ Matrix *matrix_new(const double *Ax, const int *Ai, const int *Ap, size_t n_rows
 /* Like matrix_new(), but the entries are copied and the explicit zeros
    dropped on the pool, in ranges of rows. The result equals that of
    matrix_new(). */
-Matrix *matrix_new_parallel(const double *Ax, const int *Ai, const int *Ap,
+Matrix *matrix_new_parallel(const double *Ax, const int *Ai, const int64_t *Ap,
                             size_t n_rows, size_t n_cols, size_t nnz,
                             ThreadPool *pool);
 
@@ -74,7 +74,7 @@ bool matrix_is_symmetric(const Matrix *A);
    increasing column indices in [0, n_cols). Works on the raw input arrays, so
    it can run before a matrix is built. Not called by the presolver yet (see the
    input-validation issue); covered by test_Matrix.h. */
-bool matrix_valid_csr_input(const int *Ai, const int *Ap, size_t n_rows,
+bool matrix_valid_csr_input(const int *Ai, const int64_t *Ap, size_t n_rows,
                             size_t n_cols, size_t nnz);
 /* Drops the explicit zeros of a matrix whose rows are stored in index order. */
 void matrix_remove_explicit_zeros(Matrix *A);

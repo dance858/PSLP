@@ -39,7 +39,7 @@ typedef struct DiffPass
     /* input matrix */
     const double *Ax;
     const int *Ai;
-    const int *Ap;
+    const int64_t *Ap;
 
     /* output matrix */
     Matrix *A;
@@ -237,7 +237,7 @@ static void copy_rows(const DiffPass *pass, int first_row, int end_row)
         return;
     }
 
-    const int *Ap = pass->Ap;
+    const int64_t *Ap = pass->Ap;
     const Matrix *A = pass->A;
     size_t count = (size_t) (Ap[end_row] - Ap[first_row]);
     int64_t dest = A->p[first_row].start;
@@ -288,7 +288,7 @@ static bool screen_candidates(DiffPass *pass, size_t n_lin_rows, size_t n_cols,
 {
     const double *Ax = pass->Ax;
     const int *Ai = pass->Ai;
-    const int *Ap = pass->Ap;
+    const int64_t *Ap = pass->Ap;
 
     // last_row_of_col[col] - 1 is the latest eligible row whose first entry is
     // in col, or -1 if there is none. The shift by one lets the array start as
@@ -301,8 +301,8 @@ static bool screen_candidates(DiffPass *pass, size_t n_lin_rows, size_t n_cols,
 
     for (int row = 0; row < (int) n_lin_rows; ++row)
     {
-        int start = Ap[row];
-        if (!is_eligible_row(Ap[row + 1] - start, lhs[row], rhs[row]))
+        int64_t start = Ap[row];
+        if (!is_eligible_row((int) (Ap[row + 1] - start), lhs[row], rhs[row]))
         {
             continue;
         }
@@ -340,7 +340,7 @@ static bool screen_candidates(DiffPass *pass, size_t n_lin_rows, size_t n_cols,
    Returns false when out of memory. */
 static bool count_and_filter(DiffPass *pass, size_t *nnz_removed)
 {
-    const int *Ap = pass->Ap;
+    const int64_t *Ap = pass->Ap;
     int *rows = pass->rd->rows->data;
     int *parents = pass->rd->parents->data;
     int *alphas = pass->rd->alphas->data;
@@ -358,8 +358,8 @@ static bool count_and_filter(DiffPass *pass, size_t *nnz_removed)
     {
         int row = rows[k];
         int parent = parents[k];
-        int row_len = Ap[row + 1] - Ap[row];
-        int parent_len = Ap[parent + 1] - Ap[parent];
+        int row_len = (int) (Ap[row + 1] - Ap[row]);
+        int parent_len = (int) (Ap[parent + 1] - Ap[parent]);
 
         int diff_len = diff_count(pass->Ai + Ap[row], pass->Ax + Ap[row], row_len,
                                   pass->Ai + Ap[parent], pass->Ax + Ap[parent],
@@ -390,7 +390,7 @@ static bool count_and_filter(DiffPass *pass, size_t *nnz_removed)
 static Matrix *build_matrix(DiffPass *pass, size_t n_rows, size_t n_cols, size_t nnz,
                             size_t nnz_removed)
 {
-    const int *Ap = pass->Ap;
+    const int64_t *Ap = pass->Ap;
     const int *rows = pass->rd->rows->data;
     const int *parents = pass->rd->parents->data;
     const int *alphas = pass->rd->alphas->data;
@@ -404,7 +404,7 @@ static Matrix *build_matrix(DiffPass *pass, size_t n_rows, size_t n_cols, size_t
 
     // the new row starts: every row moves down by the number of entries
     // removed from the rows before it
-    int shift = 0;
+    int64_t shift = 0;
     int k = 0;
     for (int row = 0; row < (int) n_rows; ++row)
     {
@@ -416,7 +416,7 @@ static Matrix *build_matrix(DiffPass *pass, size_t n_rows, size_t n_cols, size_t
         }
         A->p[row].end = Ap[row + 1] - shift;
     }
-    A->p[n_rows].start = A->p[n_rows].end = (int) (nnz - nnz_removed);
+    A->p[n_rows].start = A->p[n_rows].end = (int64_t) (nnz - nnz_removed);
 
     pass->A = A;
     int first_unchanged = 0;
@@ -426,10 +426,10 @@ static Matrix *build_matrix(DiffPass *pass, size_t n_rows, size_t n_cols, size_t
         int parent = parents[k];
         copy_rows(pass, first_unchanged, row);
 
-        diff_write(pass->Ai + Ap[row], pass->Ax + Ap[row], Ap[row + 1] - Ap[row],
-                   pass->Ai + Ap[parent], pass->Ax + Ap[parent],
-                   Ap[parent + 1] - Ap[parent], alphas[k], A->i + A->p[row].start,
-                   A->x + A->p[row].start);
+        diff_write(pass->Ai + Ap[row], pass->Ax + Ap[row],
+                   (int) (Ap[row + 1] - Ap[row]), pass->Ai + Ap[parent],
+                   pass->Ax + Ap[parent], (int) (Ap[parent + 1] - Ap[parent]),
+                   alphas[k], A->i + A->p[row].start, A->x + A->p[row].start);
         first_unchanged = row + 1;
     }
     copy_rows(pass, first_unchanged, (int) n_rows);
@@ -475,10 +475,10 @@ static RowDifferencing *row_differencing_new(void)
     return rd;
 }
 
-Matrix *row_differencing_matrix_new(const double *Ax, const int *Ai, const int *Ap,
-                                    size_t n_rows, size_t n_lin_rows, size_t n_cols,
-                                    size_t nnz, double *lhs, double *rhs,
-                                    RowDifferencing **out)
+Matrix *row_differencing_matrix_new(const double *Ax, const int *Ai,
+                                    const int64_t *Ap, size_t n_rows,
+                                    size_t n_lin_rows, size_t n_cols, size_t nnz,
+                                    double *lhs, double *rhs, RowDifferencing **out)
 {
     *out = NULL;
     Matrix *A = NULL;

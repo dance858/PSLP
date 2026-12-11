@@ -60,15 +60,15 @@ void thread_pool_run(ThreadPool *pool, ThreadPoolChunkFunction function,
 
 /* Chunks of a pass: at most eight per thread, each with at least
    'items_per_chunk' items. */
-int thread_pool_chunk_count(int n_threads, int n_items, int items_per_chunk);
+int thread_pool_chunk_count(int n_threads, int64_t n_items, int items_per_chunk);
 
 /* bounds[0..n_chunks] split [0, n_items) into even parts. */
 void thread_pool_chunk_bounds(int n_items, int n_chunks, int *bounds);
 
 /* bounds[0..n_chunks] split [0, n_items) so that the non-decreasing prefix
    (n_items + 1 entries) grows evenly from chunk to chunk. */
-void thread_pool_chunk_bounds_by_prefix(const int *prefix, int n_items, int n_chunks,
-                                        int *bounds);
+void thread_pool_chunk_bounds_by_prefix(const int64_t *prefix, int n_items,
+                                        int n_chunks, int *bounds);
 
 /* Turns per-chunk bucket counts, counts[chunk * n_buckets + bucket], into the
    write positions of a scatter and writes the bucket offsets (n_buckets + 1
