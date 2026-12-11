@@ -8,6 +8,7 @@
 #include "Problem.h"
 #include "Workspace.h"
 #include "minunit.h"
+#include <limits.h>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -310,6 +311,31 @@ static char *test_06_presolver()
     return 0;
 }
 
+/* More rows or columns than an int can index are rejected. */
+static char *test_07_presolver()
+{
+    double Ax[] = {1};
+    int Ai[] = {0};
+    int Ap[] = {0, 1};
+    double lhs[] = {0};
+    double rhs[] = {1};
+    double lbs[] = {0};
+    double ubs[] = {1};
+    double c[] = {1};
+    const size_t too_many = (size_t) INT_MAX + 1;
+
+    Settings *stgs = default_settings();
+    stgs->verbose = false;
+    mu_assert("too many rows should be rejected",
+              new_presolver(Ax, Ai, Ap, too_many, 1, 1, lhs, rhs, lbs, ubs, c,
+                            stgs) == NULL);
+    mu_assert("too many columns should be rejected",
+              new_presolver(Ax, Ai, Ap, 1, too_many, 1, lhs, rhs, lbs, ubs, c,
+                            stgs) == NULL);
+    PS_FREE(stgs);
+    return 0;
+}
+
 static const char *all_tests_presolver()
 {
     mu_run_test(test_00_presolver, counter_presolver);
@@ -319,6 +345,7 @@ static const char *all_tests_presolver()
     mu_run_test(test_04_presolver, counter_presolver);
     mu_run_test(test_05_presolver, counter_presolver);
     mu_run_test(test_06_presolver, counter_presolver);
+    mu_run_test(test_07_presolver, counter_presolver);
     return 0;
 }
 
