@@ -190,8 +190,9 @@ static void queue_rows_of_changed_cols(Constraints *constraints, PropCtx *ctx)
 
 static PresolveStatus update_lb_within_propagation(double new_lb, double *lb,
                                                    double ub, int col, ColTag *cTag,
-                                                   Problem *prob, PropCtx *ctx)
+                                                   Problem *prob, void *context)
 {
+    PropCtx *ctx = (PropCtx *) context;
     assert(!IS_ABS_INF(new_lb) && !HAS_TAG(*cTag, C_TAG_INACTIVE));
     assert((HAS_TAG(*cTag, C_TAG_LB_INF) || new_lb >= *lb) && !IS_HUGE(new_lb));
 
@@ -260,8 +261,9 @@ static PresolveStatus update_lb_within_propagation(double new_lb, double *lb,
 
 static PresolveStatus update_ub_within_propagation(double new_ub, double *ub,
                                                    double lb, int col, ColTag *cTag,
-                                                   Problem *prob, PropCtx *ctx)
+                                                   Problem *prob, void *context)
 {
+    PropCtx *ctx = (PropCtx *) context;
     assert(!IS_ABS_INF(new_ub) && !HAS_TAG(*cTag, C_TAG_INACTIVE));
     assert((HAS_TAG(*cTag, C_TAG_UB_INF) || new_ub <= *ub) && !IS_HUGE(new_ub));
 
@@ -906,8 +908,8 @@ PresolveStatus propagate_primal(Problem *prob, bool finite_bound_tightening)
 
             status = bound_tightening_single_row(
                 &row, acts + i, prob, bounds, col_tags, &ctx,
-                (BoundUpdater) update_lb_within_propagation,
-                (BoundUpdater) update_ub_within_propagation, &ctx.recompute);
+                update_lb_within_propagation, update_ub_within_propagation,
+                &ctx.recompute);
 
             if (HAS_STATUS(status, INFEASIBLE))
             {
