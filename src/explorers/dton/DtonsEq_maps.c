@@ -309,7 +309,9 @@ void dton_compose(DtonWorkspace *dton_work, int *deferred, int *n_deferred)
    column x_j through the row as the record sees it, aij * x_j + aik * x_k =
    rhs (row owner of A for a first-pass record), given in column order for the
    postsolve record. Returns INFEASIBLE when a transferred bound contradicts the
-   bounds of x_j, UNCHANGED otherwise. */
+   bounds of x_j, UNCHANGED otherwise. A transferred bound may be huge: it
+   replaces the bound of x_k, so it is not redundant and cannot be skipped the
+   way propagation skips a huge implied bound. */
 static PresolveStatus dton_transfer_bounds_rec(Constraints *constraints,
                                                const DtonSubst *rec)
 {
@@ -331,9 +333,9 @@ static PresolveStatus dton_transfer_bounds_rec(Constraints *constraints,
     {
         double bound = sub_cancelling(rec->rhs, aik * bound_k->lb) / aij;
         status = same_sign ? update_ub_with_row(constraints, j, bound, i, cols, vals,
-                                                2 HUGE_BOUND_IS_NOT_OK)
+                                                2 HUGE_BOUND_IS_OK)
                            : update_lb_with_row(constraints, j, bound, i, cols, vals,
-                                                2 HUGE_BOUND_IS_NOT_OK);
+                                                2 HUGE_BOUND_IS_OK);
         RETURN_IF_INFEASIBLE(status);
     }
 
@@ -341,9 +343,9 @@ static PresolveStatus dton_transfer_bounds_rec(Constraints *constraints,
     {
         double bound = sub_cancelling(rec->rhs, aik * bound_k->ub) / aij;
         status = same_sign ? update_lb_with_row(constraints, j, bound, i, cols, vals,
-                                                2 HUGE_BOUND_IS_NOT_OK)
+                                                2 HUGE_BOUND_IS_OK)
                            : update_ub_with_row(constraints, j, bound, i, cols, vals,
-                                                2 HUGE_BOUND_IS_NOT_OK);
+                                                2 HUGE_BOUND_IS_OK);
     }
     return status;
 }
