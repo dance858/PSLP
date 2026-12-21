@@ -1043,8 +1043,9 @@ static char *test_18_qp()
     in P the other one is substituted, whatever its coefficient; with both in
     P the column that can be substituted without fill-in (sub0 / sub1: a
     positive diagonal alone) is substituted (dton_choose_subst decides when
-    both can be), and a row
-    without one is left alone. */
+    both can be), and a row without one is left alone. A row whose
+    coefficients differ by more than 1 / DTON_REJECT_RATIO is left alone in
+    every case. */
 static char *test_19_qp()
 {
     double v12[] = {1.0, 2.0};
@@ -1065,13 +1066,19 @@ static char *test_19_qp()
     mu_assert("both fill-free, equal sizes: larger c1",
               dton_choose_subst_qp(v12, 3, 3, true, true, true, true) == 1);
 
+    double vsmall[] = {1e-3, 1.0};
+    mu_assert("forced small pivot",
+              dton_choose_subst_qp(vsmall, 3, 3, false, true, false, false) == 0);
+    mu_assert("unforced small pivot avoided",
+              dton_choose_subst_qp(vsmall, 3, 3, false, false, false, false) == 1);
+    mu_assert("both fill-free: small sparse pivot vetoed",
+              dton_choose_subst_qp(vsmall, 1, 5, true, true, true, true) == 1);
+
     double vtiny[] = {1e-9, 1.0};
-    mu_assert("forced tiny pivot",
-              dton_choose_subst_qp(vtiny, 3, 3, false, true, false, false) == 0);
-    mu_assert("unforced tiny pivot avoided",
-              dton_choose_subst_qp(vtiny, 3, 3, false, false, false, false) == 1);
-    mu_assert("both fill-free: tiny sparse pivot vetoed",
-              dton_choose_subst_qp(vtiny, 1, 5, true, true, true, true) == 1);
+    mu_assert("ratio beyond the limit: no forced pivot",
+              dton_choose_subst_qp(vtiny, 3, 3, false, true, false, false) == -1);
+    mu_assert("ratio beyond the limit: both fill-free",
+              dton_choose_subst_qp(vtiny, 1, 5, true, true, true, true) == -1);
     return 0;
 }
 

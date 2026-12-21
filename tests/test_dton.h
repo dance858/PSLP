@@ -288,12 +288,12 @@ static char *test_dton_cycle_break()
     return 0;
 }
 
-/* An ill-conditioned doubleton is eliminated through its large coefficient:
-   x0 = (1 - x1) / 1e9, never x1 = 1 - 1e9 x0. */
+/* A doubleton with unequal coefficients is eliminated through its large
+   coefficient: x0 = (1 - x1) / 1e3, never x1 = 1 - 1e3 x0. */
 static char *test_dton_pivot_large()
 {
-    // 1e9 x0 + x1 = 1
-    double Ax[] = {1e9, 1};
+    // 1e3 x0 + x1 = 1
+    double Ax[] = {1e3, 1};
     int Ai[] = {0, 1};
     int Ap[] = {0, 2};
     double lhs[] = {1};
@@ -318,9 +318,71 @@ static char *test_dton_pivot_large()
     mu_assert("one claim", dton_work->substs.n_recs == 1 && n_deferred == 0);
     mu_assert("x0 substituted",
               dton_rec(dton_work, 0)->k == 0 && dton_rec(dton_work, 0)->j == 1);
-    mu_assert("multiplier -1e-9", dton_rec(dton_work, 0)->dir_mult == -1e-9);
+    mu_assert("multiplier -1e-3", dton_rec(dton_work, 0)->dir_mult == -1e-3);
 
     dton_workspace_free(dton_work);
+    free_presolver(presolver);
+    PS_FREE(stgs);
+    return 0;
+}
+
+/* A doubleton whose coefficients differ by more than 1 / DTON_REJECT_RATIO is
+   not eliminated: the row and both columns stay, and the row stays on the
+   worklist. */
+static char *test_dton_reject_ratio()
+{
+    // the choice: -1 below the ratio, whichever entry is the small one
+    double vhuge[] = {1e9, 1.0};
+    double vtiny[] = {-1.0, 1e-9};
+    double vbelow[] = {0.999 * DTON_REJECT_RATIO, 1.0};
+    double vabove[] = {1.001 * DTON_REJECT_RATIO, 1.0};
+    mu_assert("huge c0 rejected",
+              dton_choose_subst_qp(vhuge, 3, 3, false, false, false, false) == -1);
+    mu_assert("tiny c1 rejected",
+              dton_choose_subst_qp(vtiny, 3, 3, false, false, false, false) == -1);
+    mu_assert("ratio just below: rejected",
+              dton_choose_subst_qp(vbelow, 3, 3, false, false, false, false) == -1);
+    mu_assert("ratio just above: eliminated through the large coefficient",
+              dton_choose_subst_qp(vabove, 3, 3, false, false, false, false) == 1);
+
+    // r0: 1e9 x0 + x1 = 1
+    // r1: x0 + x1 + x2 <= 10 (pad so no column is a singleton)
+    double Ax[] = {1e9, 1, 1, 1, 1};
+    int Ai[] = {0, 1, 0, 1, 2};
+    int Ap[] = {0, 2, 5};
+    double lhs[] = {1, -INF};
+    double rhs[] = {1, 10};
+    double lbs[] = {0, 0, 0};
+    double ubs[] = {10, 10, 10};
+    double c[] = {1, 1, 1};
+
+    Settings *stgs = default_settings();
+    set_settings_false(stgs);
+    stgs->dton_eq = true;
+    Presolver *presolver =
+        new_presolver(Ax, Ai, Ap, 2, 3, 5, lhs, rhs, lbs, ubs, c, stgs);
+    mu_assert("presolver allocation failed", presolver != NULL);
+
+    Problem *prob = presolver->prob;
+    Constraints *constraints = prob->constraints;
+    const State *state = constraints->state;
+
+    PresolveStatus status = remove_dton_eq_rows(prob);
+    mu_assert("returns UNCHANGED", status == UNCHANGED);
+
+    mu_assert("row stays", !HAS_TAG(constraints->row_tags[0], R_TAG_INACTIVE) &&
+                               state->row_sizes[0] == 2);
+    mu_assert("columns stay",
+              !HAS_TAG(constraints->col_tags[0] | constraints->col_tags[1],
+                       C_TAG_INACTIVE) &&
+                  state->col_sizes[0] == 2 && state->col_sizes[1] == 2);
+    mu_assert("bounds untouched",
+              constraints->bounds[0].lb == 0 && constraints->bounds[0].ub == 10 &&
+                  constraints->bounds[1].lb == 0 && constraints->bounds[1].ub == 10);
+    mu_assert("matrix untouched", constraints->A->nnz == 5);
+    mu_assert("row stays on the worklist",
+              state->dton_rows->len == 1 && state->dton_rows->data[0] == 0);
+
     free_presolver(presolver);
     PS_FREE(stgs);
     return 0;
@@ -2493,6 +2555,7 @@ static const char *all_tests_dton()
     mu_run_test(test_dton_chain_depth2, counter_dton);
     mu_run_test(test_dton_cycle_break, counter_dton);
     mu_run_test(test_dton_pivot_large, counter_dton);
+    mu_run_test(test_dton_reject_ratio, counter_dton);
     mu_run_test(test_dton_eliminate_isolated, counter_dton);
     mu_run_test(test_dton_apply_substitution, counter_dton);
     mu_run_test(test_dton_cancellation, counter_dton);

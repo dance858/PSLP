@@ -157,9 +157,10 @@ PresolveStatus remove_dton_eq_rows(Problem *prob)
         }
 
         /* Without progress the deferred rows are the ones the round cannot
-           eliminate (both columns in P, neither substitutable without fill-in,
-           see dton_choose_subst_qp). They stay on the worklist for the next
-           call. */
+           eliminate (a coefficient ratio beyond 1 / DTON_REJECT_RATIO, or both
+           columns in P and neither substitutable without fill-in, see
+           dton_choose_subst_qp). They stay on the worklist for the next call.
+           One that dton_tighten_columns made an equality stays an equality. */
         if (!progress)
         {
             break;
