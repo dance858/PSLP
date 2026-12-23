@@ -20,12 +20,10 @@
 #include "Constraints.h"
 #include "Debugger.h"
 #include "DtonsEq_internal.h"
-#include "Locks.h"
 #include "Matrix.h"
 #include "Memory_wrapper.h"
 #include "Numerics.h"
 #include "Problem.h"
-#include "RowColViews.h"
 #include "State.h"
 #include "Tags.h"
 #include "Workspace.h"
@@ -58,19 +56,17 @@ static inline void dton_log_push(DtonWorkspace *dton_work, int target_index, int
 /* True if merging the round's changes into AT beats rebuilding it.
    'affected_nnz' is the number of entries in the eliminated columns and in the
    surviving columns they are mapped onto. */
-static bool dton_merge_pays_off(const DtonWorkspace *dton_work, double affected_nnz,
-                                size_t nnz)
+static bool dton_merge_pays_off(const DtonWorkspace *dton_work,
+                                const Constraints *constraints, double affected_nnz)
 {
+    size_t nnz = constraints->A->nnz;
+
     /* rebuild when the round changes a large part of the matrix */
     bool rebuild = affected_nnz > dton_work->rebuild_frac * (double) nnz;
 
     /* rebuild when the tail of AT has grown large */
-    if (dton_work->AT_slots_valid)
-    {
-        int64_t tail_len =
-            dton_work->AT_slots.tail_next - dton_work->AT_slots.tail_base;
-        rebuild = rebuild || (size_t) tail_len > 2 * nnz;
-    }
+    size_t tail_len = (size_t) constraints_AT_tail_len(constraints);
+    rebuild = rebuild || tail_len > 2 * nnz;
 
     return !rebuild;
 }
@@ -280,7 +276,7 @@ static void dton_collect_targets(Problem *prob, DtonWorkspace *dton_work)
 
     /* A failed log allocation turns the round into a rebuild. */
     dton_work->merge_round =
-        dton_merge_pays_off(dton_work, affected_nnz, prob->constraints->A->nnz) &&
+        dton_merge_pays_off(dton_work, prob->constraints, affected_nnz) &&
         dton_log_layout(dton_work, log_len);
 }
 
@@ -366,16 +362,6 @@ void dton_apply(Problem *prob, DtonWorkspace *dton_work, int *deferred,
     }
 }
 
-/* Full rebuild of AT from A. */
-void dton_rebuild_AT(Problem *prob, DtonWorkspace *dton_work)
-{
-    Constraints *constraints = prob->constraints;
-    Matrix *AT = constraints->AT;
-    transpose_into(constraints->A, AT, constraints->state->work->iwork_n_cols,
-                   constraints->state->work->pool);
-    dton_work->AT_slots_valid = false;
-}
-
 /* Merges the change log into AT, one column at a time. Returns false if the
    tail of AT runs out of room, and the caller then rebuilds. A partial merge
    is harmless because the rebuild only reads A. */
@@ -383,16 +369,7 @@ static bool dton_merge_into_AT(Problem *prob, DtonWorkspace *dton_work)
 {
     Constraints *constraints = prob->constraints;
     Matrix *AT = constraints->AT;
-    const Matrix *A = constraints->A;
-    const RowTag *row_tags = constraints->row_tags;
     const DtonLog *change_log = &dton_work->log;
-
-    /* recompute how much room each column of AT has, if a rebuild changed it. */
-    if (!dton_work->AT_slots_valid)
-    {
-        row_slots_init(&dton_work->AT_slots, AT);
-        dton_work->AT_slots_valid = true;
-    }
 
     /* mark eliminated columns as empty in AT */
     for (int idx = 0; idx < dton_work->substs.n_recs; ++idx)
@@ -407,64 +384,27 @@ static bool dton_merge_into_AT(Problem *prob, DtonWorkspace *dton_work)
     for (int ii = 0; ii < dton_work->targets.n_targets; ++ii)
     {
         const DtonTarget *target = dton_work->targets.list + ii;
-        if (!matrix_update_row(AT, &dton_work->AT_slots, target->col,
-                               change_log->row + target->log_start,
-                               change_log->val + target->log_start,
-                               (int) (target->log_end - target->log_start), row_tags,
-                               R_TAG_INACTIVE))
+        if (!constraints_update_col(constraints, target->col,
+                                    change_log->row + target->log_start,
+                                    change_log->val + target->log_start,
+                                    (int) (target->log_end - target->log_start)))
         {
-            /* if the merge fails for one column (ie., one row of AT), we must
-               rebuild AT from scratch */
+            /* if the merge fails for one column, we must rebuild AT from
+               scratch */
             return false;
         }
     }
 
-    AT->nnz = A->nnz;
+    AT->nnz = constraints->A->nnz;
     return true;
 }
 
-/* Updates the size, worklists and locks of each changed surviving column.
-   AT must be up to date. */
-static void dton_update_changed_cols(Problem *prob, DtonWorkspace *dton_work)
-{
-    Constraints *constraints = prob->constraints;
-    const Matrix *AT = constraints->AT;
-    int *col_sizes = constraints->state->col_sizes;
-
-    for (int ii = 0; ii < dton_work->targets.n_targets; ++ii)
-    {
-        int col = dton_work->targets.list[ii].col;
-        dton_work->targets.col_to_target[col] = -1;
-        assert(!HAS_TAG(constraints->col_tags[col], C_TAG_INACTIVE));
-
-        int old_size = col_sizes[col];
-        int new_size = row_range_length(AT->p[col]);
-        col_sizes[col] = new_size;
-        assert(old_size > 0);
-
-        /* check if the surviving column is now empty or a singleton */
-        if (new_size == 0)
-        {
-            iVec_append(constraints->state->empty_cols, col);
-        }
-        else if (new_size == 1 && old_size != 1)
-        {
-            iVec_append(constraints->state->ston_cols, col);
-        }
-
-        /* Recount the column's locks. */
-        RowView col_view =
-            new_rowview(AT->x + AT->p[col].start, AT->i + AT->p[col].start,
-                        col_sizes + col, AT->p + col, NULL, NULL, NULL, col);
-        count_locks_one_column(&col_view, constraints->state->col_locks + col,
-                               constraints->row_tags);
-    }
-}
-
-/* Brings AT up to date (so it is consistent with A). Then updates the size and
- * locks of each changed column. */
+/* Brings AT up to date (so it is consistent with A). Then updates the size,
+   worklists and locks of each changed surviving column. */
 void dton_update_AT(Problem *prob, DtonWorkspace *dton_work)
 {
+    Constraints *constraints = prob->constraints;
+
     /* try to merge the changes into AT */
     if (dton_work->merge_round)
     {
@@ -474,9 +414,14 @@ void dton_update_AT(Problem *prob, DtonWorkspace *dton_work)
     /* if the merge round failed, we need to rebuild AT from scratch */
     if (!dton_work->merge_round)
     {
-        dton_rebuild_AT(prob, dton_work);
+        constraints_rebuild_AT(constraints);
     }
-    assert(prob->constraints->AT->nnz == prob->constraints->A->nnz);
+    assert(constraints->AT->nnz == constraints->A->nnz);
 
-    dton_update_changed_cols(prob, dton_work);
+    for (int ii = 0; ii < dton_work->targets.n_targets; ++ii)
+    {
+        int col = dton_work->targets.list[ii].col;
+        dton_work->targets.col_to_target[col] = -1;
+        constraints_recount_col(constraints, col);
+    }
 }

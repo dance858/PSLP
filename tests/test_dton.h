@@ -1243,13 +1243,13 @@ static char *test_dton_merge_relocate()
     mu_assert("merge path taken", dton_work->merge_round);
     mu_assert("x1 span empty", AT->p[1].end == AT->p[1].start);
     mu_assert("x0 moved to the tail",
-              AT->p[0].start >= dton_work->AT_slots.tail_base &&
-                  dton_work->AT_slots.tail_base == AT->p[AT->m].start);
+              AT->p[0].start >= constraints->AT_slots.tail_base &&
+                  constraints->AT_slots.tail_base == AT->p[AT->m].start);
     mu_assert("tail reserved up front, no realloc",
               AT->n_alloc == old_alloc &&
-                  (size_t) dton_work->AT_slots.tail_next <= AT->n_alloc &&
-                  (size_t) dton_work->AT_slots.tail_base < AT->n_alloc);
-    mu_assert("relocated slot fits exactly", dton_work->AT_slots.cap[0] == 8);
+                  (size_t) constraints->AT_slots.tail_next <= AT->n_alloc &&
+                  (size_t) constraints->AT_slots.tail_base < AT->n_alloc);
+    mu_assert("relocated slot fits exactly", constraints->AT_slots.cap[0] == 8);
     mu_assert("neighbour untouched", AT->p[2].start == old_start_x2);
     int rows[] = {1, 2, 3, 4, 5, 6, 7, 8};
     double vals[] = {-0.5, -0.5, -0.5, -0.5, 1, 1, 1, 1};
@@ -1260,10 +1260,10 @@ static char *test_dton_merge_relocate()
     DEBUG(run_debugger(constraints, false));
 
     // a rebuild restores the ordered compact layout and invalidates the caps
-    dton_rebuild_AT(ps->prob, dton_work);
+    constraints_rebuild_AT(constraints);
     AT = constraints->AT;
     mu_assert("rebuild orders spans", dton_spans_ordered(AT));
-    mu_assert("caps invalidated", !dton_work->AT_slots_valid);
+    mu_assert("caps invalidated", !constraints->AT_slots_valid);
     mu_assert("x0 content after rebuild", dton_col_is(AT, 0, rows, vals, 8));
     DEBUG(run_debugger(constraints, false));
 
