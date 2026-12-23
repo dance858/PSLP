@@ -55,8 +55,12 @@
 #define compute_supp_and_coeff_hash pslp_compute_supp_and_coeff_hash
 #define cone_type_info pslp_cone_type_info
 #define cones_valid pslp_cones_valid
+#define constraints_AT_tail_len pslp_constraints_AT_tail_len
 #define constraints_clean pslp_constraints_clean
 #define constraints_new pslp_constraints_new
+#define constraints_rebuild_AT pslp_constraints_rebuild_AT
+#define constraints_recount_col pslp_constraints_recount_col
+#define constraints_update_col pslp_constraints_update_col
 #define count_locks_one_column pslp_count_locks_one_column
 #define count_rows pslp_count_rows
 #define dPtr_shrink pslp_dPtr_shrink
@@ -77,7 +81,6 @@
 #define dton_claim pslp_dton_claim
 #define dton_compose pslp_dton_compose
 #define dton_push_record pslp_dton_push_record
-#define dton_rebuild_AT pslp_dton_rebuild_AT
 #define dton_record pslp_dton_record
 #define dton_reserve_records pslp_dton_reserve_records
 #define dton_tighten_changed_columns pslp_dton_tighten_changed_columns

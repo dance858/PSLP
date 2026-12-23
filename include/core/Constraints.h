@@ -22,8 +22,10 @@
 #include <stdbool.h>
 
 #include "PSLP_API.h"
+#include "RowSlots.h"
 #include "Tags.h"
 #include <stddef.h>
+#include <stdint.h>
 
 // forward declarations
 struct State;
@@ -45,6 +47,10 @@ typedef struct Constraints
     // transpose is basically CSC representation of A.
     struct Matrix *A;
     struct Matrix *AT;
+
+    /* room of each column in AT, invalid after AT is rebuilt */
+    RowSlots AT_slots;
+    bool AT_slots_valid;
 
     // bounds for each variable
     struct Bound *bounds;
@@ -102,6 +108,21 @@ void delete_inactive_rows_from_AT(Constraints *constraints);
     delete.
 */
 void delete_inactive_cols_from_A_and_AT(Constraints *constraints);
+
+/* Rebuilds AT from A. */
+void constraints_rebuild_AT(Constraints *constraints);
+
+/* Applies n changes (rows ascending, value 0 deletes) to a column of AT and
+   drops its entries in inactive rows. If it returns false the column is
+   untouched and the caller must rebuild AT. */
+bool constraints_update_col(Constraints *constraints, int col, const int *rows,
+                            const double *vals, int n);
+
+/* Number of entries used in AT's spare tail. */
+int64_t constraints_AT_tail_len(const Constraints *constraints);
+
+/* Updates the size, worklists and locks of an active column from AT. */
+void constraints_recount_col(Constraints *constraints, int col);
 
 #ifdef TESTING
 size_t update_column_map(const int *col_sizes, int *map, size_t n_cols);

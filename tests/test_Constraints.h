@@ -15,6 +15,8 @@
 // Test 1 - 2: delete_inactive_rows
 // Test 3 - 4: delete_inactive_cols_from_A_and_AT
 // Test 5: delete_inactive_rows in two halves
+// Test 6: constraints_update_col and constraints_rebuild_AT
+// Test 7: constraints_recount_col
 
 static int counter_constraints = 0;
 
@@ -432,6 +434,185 @@ static char *test_5_constraints()
     return 0;
 }
 
+/* AT column k is exactly (rows, vals, len). */
+static bool at_col_is(const Matrix *AT, int k, const int *rows, const double *vals,
+                      int len)
+{
+    if (row_range_length(AT->p[k]) != len)
+    {
+        return false;
+    }
+    for (int q = 0; q < len; ++q)
+    {
+        if (AT->i[AT->p[k].start + q] != rows[q] ||
+            AT->x[AT->p[k].start + q] != vals[q])
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* Updates columns of AT: in place when the result fits, into the spare tail
+   when the column grows, the entry of an inactive row dropped even with no
+   update, a refusal when the tail is full, and a rebuild that packs AT from A
+   again and invalidates the slots. */
+static char *test_6_constraints()
+{
+    double vals[] = {1, -1, 1, 2, -1, 1, 1, 1, 1};
+    int cols[] = {0, 1, 2, 0, 3, 0, 1, 2, 3};
+    int row_starts[] = {0, 3, 5, 9};
+    int n_rows = 3;
+    int n_cols = 4;
+    int nnz = 9;
+    int work_n_cols[4];
+    Matrix *A = matrix_new(vals, cols, row_starts, n_rows, n_cols, nnz);
+    Matrix *AT = transpose(A, work_n_cols, 4); /* four spare entries */
+    double lhs[3] = {4, 2, -INF};
+    double rhs[3] = {4, 2, 1};
+    Bound bounds[4];
+    init_bounds(bounds, -10, 10, n_cols);
+    Lock locks[] = {{.up = 3, .down = 2},
+                    {.up = 2, .down = 1},
+                    {.up = 2, .down = 1},
+                    {.up = 2, .down = 1}};
+    int row_sizes[] = {3, 2, 4};
+    int col_sizes[] = {3, 2, 2, 2};
+    Activity activities[3] = {0};
+    RowTag *row_tags = new_rowtags(lhs, rhs, n_rows);
+    ColTag col_tags[4] = {0};
+    Work *work = new_work(n_rows, n_cols, false);
+    State *data = new_state(row_sizes, col_sizes, NULL, locks, n_rows, n_cols,
+                            activities, work, row_tags);
+    Constraints *constraints =
+        constraints_new(A, AT, lhs, rhs, bounds, data, row_tags, col_tags);
+
+    mu_assert("no slots before the first update",
+              !constraints->AT_slots_valid && constraints->AT_slots.cap == NULL &&
+                  constraints_AT_tail_len(constraints) == 0);
+
+    /* column 0 {0: 1, 1: 2, 2: 1}: delete row 0, overwrite row 1 */
+    int64_t start0 = AT->p[0].start;
+    mu_assert("update in place",
+              constraints_update_col(constraints, 0, (int[]) {0, 1},
+                                     (double[]) {0.0, 5.0}, 2));
+    mu_assert("slots built",
+              constraints->AT_slots_valid &&
+                  constraints->AT_slots.tail_base == AT->p[AT->m].start);
+    mu_assert("column 0 in place",
+              AT->p[0].start == start0 &&
+                  at_col_is(AT, 0, (int[]) {1, 2}, (double[]) {5, 1}, 2));
+    mu_assert("tail unused",
+              constraints_AT_tail_len(constraints) == 0 && AT->nnz == 8);
+
+    /* column 1 {0: -1, 2: 1} gains row 1: it outgrows its slot */
+    mu_assert(
+        "update into the tail",
+        constraints_update_col(constraints, 1, (int[]) {1}, (double[]) {7.0}, 1));
+    mu_assert("column 1 relocated",
+              AT->p[1].start == constraints->AT_slots.tail_base &&
+                  constraints_AT_tail_len(constraints) == 3 &&
+                  constraints->AT_slots.cap[1] == 3 &&
+                  at_col_is(AT, 1, (int[]) {0, 1, 2}, (double[]) {-1, 7, 1}, 3));
+    mu_assert("nnz", AT->nnz == 9);
+
+    /* row 2 goes inactive: an update without changes drops its entry */
+    UPDATE_TAG(row_tags[2], R_TAG_INACTIVE);
+    mu_assert("update without changes",
+              constraints_update_col(constraints, 3, NULL, NULL, 0));
+    mu_assert("inactive row dropped",
+              at_col_is(AT, 3, (int[]) {1}, (double[]) {-1}, 1) && AT->nnz == 8);
+
+    /* one spare entry left: a result of two entries does not fit */
+    mu_assert("tail full", !constraints_update_col(constraints, 2, (int[]) {1},
+                                                   (double[]) {9.0}, 1));
+    mu_assert("column 2 untouched",
+              at_col_is(AT, 2, (int[]) {0, 2}, (double[]) {1, 1}, 2) &&
+                  AT->nnz == 8);
+
+    /* the rebuild reads A, which the updates never touched */
+    constraints_rebuild_AT(constraints);
+    mu_assert("slots dropped", !constraints->AT_slots_valid &&
+                                   constraints_AT_tail_len(constraints) == 0);
+    mu_assert("AT packed again",
+              AT->nnz == 9 && AT->p[1].start == AT->p[0].end &&
+                  AT->p[2].start == AT->p[1].end &&
+                  at_col_is(AT, 1, (int[]) {0, 2}, (double[]) {-1, 1}, 2));
+
+    free_matrix(A);
+    free_matrix(AT);
+    PS_FREE(constraints->AT_slots.cap);
+    PS_FREE(constraints);
+    free_state(data);
+    free_work(work);
+    PS_FREE(row_tags);
+    return 0;
+}
+
+/* The recount reads a column of AT: size, the empty and singleton lists and
+   the locks. */
+static char *test_7_constraints()
+{
+    double vals[] = {1, -1, 1, 2, -1, 1, 1, 1, 1};
+    int cols[] = {0, 1, 2, 0, 3, 0, 1, 2, 3};
+    int row_starts[] = {0, 3, 5, 9};
+    int n_rows = 3;
+    int n_cols = 4;
+    int nnz = 9;
+    int work_n_cols[4];
+    Matrix *A = matrix_new(vals, cols, row_starts, n_rows, n_cols, nnz);
+    Matrix *AT = transpose(A, work_n_cols, 0);
+    double lhs[3] = {4, 2, -INF};
+    double rhs[3] = {4, 2, 1};
+    Bound bounds[4];
+    init_bounds(bounds, -10, 10, n_cols);
+    Lock locks[] = {{.up = 3, .down = 2},
+                    {.up = 2, .down = 1},
+                    {.up = 2, .down = 1},
+                    {.up = 2, .down = 1}};
+    int row_sizes[] = {3, 2, 4};
+    int col_sizes[] = {3, 2, 2, 2};
+    Activity activities[3] = {0};
+    RowTag *row_tags = new_rowtags(lhs, rhs, n_rows);
+    ColTag col_tags[4] = {0};
+    Work *work = new_work(n_rows, n_cols, false);
+    State *data = new_state(row_sizes, col_sizes, NULL, locks, n_rows, n_cols,
+                            activities, work, row_tags);
+    Constraints *constraints =
+        constraints_new(A, AT, lhs, rhs, bounds, data, row_tags, col_tags);
+
+    /* rows 0 and 2 leave; the deletion keeps the bookkeeping, which is then
+       made stale on purpose and recounted */
+    iVec_append_array(data->rows_to_delete, (int[]) {2, 0}, 2);
+    delete_inactive_rows(constraints);
+    iVec_clear_no_resize(data->ston_cols);
+    iVec_clear_no_resize(data->empty_cols);
+    col_sizes[0] = 3;
+    locks[0].up = locks[0].down = 9;
+    col_sizes[1] = 2;
+    locks[1].up = locks[1].down = 9;
+
+    constraints_recount_col(constraints, 0);
+    constraints_recount_col(constraints, 1);
+
+    /* column 0 keeps row 1 alone (coefficient 2 in the equality 2 x0 - x3 = 2) */
+    mu_assert("column 0 size", col_sizes[0] == 1);
+    mu_assert("column 0 a singleton now",
+              data->ston_cols->len == 1 && data->ston_cols->data[0] == 0);
+    mu_assert("column 0 locks", locks[0].up == 1 && locks[0].down == 1);
+    mu_assert("column 1 empty", col_sizes[1] == 0 && data->empty_cols->len == 1 &&
+                                    data->empty_cols->data[0] == 1);
+    mu_assert("column 1 locks", locks[1].up == 0 && locks[1].down == 0);
+
+    free_matrix(A);
+    free_matrix(AT);
+    PS_FREE(constraints);
+    free_state(data);
+    free_work(work);
+    PS_FREE(row_tags);
+    return 0;
+}
+
 static const char *all_tests_constraints()
 {
     mu_run_test(test_1_constraints, counter_constraints);
@@ -439,6 +620,8 @@ static const char *all_tests_constraints()
     mu_run_test(test_3_constraints, counter_constraints);
     mu_run_test(test_4_constraints, counter_constraints);
     mu_run_test(test_5_constraints, counter_constraints);
+    mu_run_test(test_6_constraints, counter_constraints);
+    mu_run_test(test_7_constraints, counter_constraints);
 
     return 0;
 }

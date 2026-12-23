@@ -23,7 +23,6 @@
    DtonsEq*.c files and included by the unit tests. */
 
 #include "DtonsEq.h"
-#include "RowSlots.h"
 #include "SparseAccumulator.h"
 #include <stdbool.h>
 #include <stddef.h>
@@ -98,9 +97,8 @@ typedef struct DtonLog
     int64_t cap;
 } DtonLog;
 
-/* Scratch for the doubleton eliminator (work->dton). Only 'AT_slots' persists
-   across calls. The rest is per round or per row and is reset through the
-   round's own lists. */
+/* Scratch for the doubleton eliminator (work->dton). It is per round or per
+   row and is reset through the round's own lists. */
 typedef struct DtonWorkspace
 {
     int n_rows; /* rows of A at allocation */
@@ -116,10 +114,8 @@ typedef struct DtonWorkspace
     int *cand_rows;      /* [n_rows] dton_cascade's stack of candidate rows,
                             borrowed */
     DtonLog log;
-    RowSlots AT_slots;   /* slots of A transpose's rows */
-    bool AT_slots_valid; /* 'AT_slots' matches the layout of A transpose */
-    bool merge_round;    /* the round logs its changes and merges them into A
-                            transpose. Otherwise A transpose is rebuilt. */
+    bool merge_round; /* the round logs its changes and merges them into A
+                         transpose. Otherwise A transpose is rebuilt. */
     /* For the tests. Nothing depends on it for correctness. */
     double rebuild_frac; /* rebuild when the affected nnz > frac * nnz (0.25) */
 } DtonWorkspace;
@@ -216,9 +212,6 @@ PresolveStatus dton_record(struct Problem *prob, DtonWorkspace *dton_work);
 /* Phase 4: applies the round to A, the row sides, worklists and objective. */
 void dton_apply(struct Problem *prob, DtonWorkspace *dton_work, int *deferred,
                 int *n_deferred);
-
-/* The full-transpose fallback of dton_update_AT. */
-void dton_rebuild_AT(struct Problem *prob, DtonWorkspace *dton_work);
 
 /* Phase 5: brings A transpose up to date. */
 void dton_update_AT(struct Problem *prob, DtonWorkspace *dton_work);

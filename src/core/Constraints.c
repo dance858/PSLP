@@ -21,6 +21,7 @@
 #include "Debugger.h"
 #include "Locks.h"
 #include "Matrix.h"
+#include "RowColViews.h"
 #include "State.h"
 #include "Workspace.h"
 #include "glbopts.h"
@@ -41,6 +42,8 @@ Constraints *constraints_new(Matrix *A, Matrix *AT, double *lhs, double *rhs,
     constraints->n = A->n;
     constraints->A = A;
     constraints->AT = AT;
+    constraints->AT_slots.cap = NULL;
+    constraints->AT_slots_valid = false;
     constraints->bounds = bounds;
     constraints->state = state;
     constraints->row_tags = row_tags;
@@ -62,11 +65,79 @@ void free_constraints(Constraints *constraints)
     PS_FREE(constraints->rhs);
     free_matrix(constraints->A);
     free_matrix(constraints->AT);
+    PS_FREE(constraints->AT_slots.cap);
     PS_FREE(constraints->bounds);
     PS_FREE(constraints->row_tags);
     PS_FREE(constraints->col_tags);
     PS_FREE(constraints->cones);
     PS_FREE(constraints);
+}
+
+void constraints_rebuild_AT(Constraints *constraints)
+{
+    const Work *work = constraints->state->work;
+    transpose_into(constraints->A, constraints->AT, work->iwork_n_cols, work->pool);
+    constraints->AT_slots_valid = false;
+}
+
+bool constraints_update_col(Constraints *constraints, int col, const int *rows,
+                            const double *vals, int n)
+{
+    Matrix *AT = constraints->AT;
+    RowSlots *slots = &constraints->AT_slots;
+
+    /* recompute how much room each column of AT has, if a rebuild changed it */
+    if (!constraints->AT_slots_valid)
+    {
+        if (!slots->cap)
+        {
+            slots->cap = (int *) ps_malloc(AT->m, sizeof(int));
+            RETURN_PTR_IF_NULL(slots->cap, false);
+        }
+        row_slots_init(slots, AT);
+        constraints->AT_slots_valid = true;
+    }
+
+    return matrix_update_row(AT, slots, col, rows, vals, n, constraints->row_tags,
+                             R_TAG_INACTIVE);
+}
+
+int64_t constraints_AT_tail_len(const Constraints *constraints)
+{
+    if (!constraints->AT_slots_valid)
+    {
+        return 0;
+    }
+    return constraints->AT_slots.tail_next - constraints->AT_slots.tail_base;
+}
+
+void constraints_recount_col(Constraints *constraints, int col)
+{
+    const Matrix *AT = constraints->AT;
+    State *state = constraints->state;
+    int *col_sizes = state->col_sizes;
+    assert(!HAS_TAG(constraints->col_tags[col], C_TAG_INACTIVE));
+
+    int old_size = col_sizes[col];
+    int new_size = row_range_length(AT->p[col]);
+    col_sizes[col] = new_size;
+    assert(old_size > 0);
+
+    /* check if the column is now empty or a singleton */
+    if (new_size == 0)
+    {
+        iVec_append(state->empty_cols, col);
+    }
+    else if (new_size == 1 && old_size != 1)
+    {
+        iVec_append(state->ston_cols, col);
+    }
+
+    /* recount the column's locks */
+    RowView col_view =
+        new_rowview(AT->x + AT->p[col].start, AT->i + AT->p[col].start,
+                    col_sizes + col, AT->p + col, NULL, NULL, NULL, col);
+    count_locks_one_column(&col_view, state->col_locks + col, constraints->row_tags);
 }
 
 bool delete_inactive_rows_from_A(Constraints *constraints)
@@ -405,6 +476,7 @@ void constraints_clean(Constraints *constraints, Mapping *map)
     free_matrix(constraints->AT);
     constraints->AT =
         transpose(constraints->A, constraints->state->work->iwork_n_cols, 0);
+    constraints->AT_slots_valid = false;
     rowTagPtr_shrink(constraints->row_tags, map->rows, constraints->m);
     colTagPtr_shrink(constraints->col_tags, map->cols, constraints->n);
 #endif
