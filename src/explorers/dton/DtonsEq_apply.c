@@ -16,160 +16,18 @@
  * limitations under the License.
  */
 
-#include "Activity.h"
 #include "Constraints.h"
-#include "Debugger.h"
 #include "DtonsEq_internal.h"
 #include "Matrix.h"
-#include "Memory_wrapper.h"
-#include "Numerics.h"
 #include "Problem.h"
+#include "RowEdits.h"
 #include "State.h"
 #include "Tags.h"
 #include "Workspace.h"
 #include "radix_sort.h"
 
-/* Phases 4 and 5 of a round. Phase 4 (dton_apply) substitutes the eliminated
-   columns in A: every entry of an eliminated column moves onto the surviving
-   column it is expressed in. Phase 5 (dton_update_AT) brings AT up to date, by
-   merging the changes logged in phase 4 into those surviving columns or by
-   rebuilding AT from A. */
-
-/* We maintain a log (dton_work->log) that lists the entries of surviving
-   columns that the sweep changed, so that AT can be updated without a rebuild.
-   This function records that a surviving column's entry in 'row' is now 'val',
-   or was removed when 'val' is zero. */
-static inline void dton_log_push(DtonWorkspace *dton_work, int target_index, int row,
-                                 double val)
-{
-    if (!dton_work->merge_round)
-    {
-        return;
-    }
-    DtonTarget *target = dton_work->targets.list + target_index;
-    int64_t pos = target->log_end++;
-    assert(pos < dton_work->log.cap);
-    dton_work->log.row[pos] = row;
-    dton_work->log.val[pos] = val;
-}
-
-/* True if merging the round's changes into AT beats rebuilding it.
-   'affected_nnz' is the number of entries in the eliminated columns and in the
-   surviving columns they are mapped onto. */
-static bool dton_merge_pays_off(const DtonWorkspace *dton_work,
-                                const Constraints *constraints, double affected_nnz)
-{
-    size_t nnz = constraints->A->nnz;
-
-    /* rebuild when the round changes a large part of the matrix */
-    bool rebuild = affected_nnz > dton_work->rebuild_frac * (double) nnz;
-
-    /* rebuild when the tail of AT has grown large */
-    size_t tail_len = (size_t) constraints_AT_tail_len(constraints);
-    rebuild = rebuild || tail_len > 2 * nnz;
-
-    return !rebuild;
-}
-
-/* Gives each changed surviving column its segment of the change log. On entry
-   its log_end holds the number of tuples the segment must have room for. False
-   if the log cannot be grown. */
-static bool dton_log_layout(DtonWorkspace *dton_work, int64_t log_len)
-{
-    DtonLog *change_log = &dton_work->log;
-    if (log_len > change_log->cap)
-    {
-        if (!ps_grow(&change_log->row, (size_t) log_len, sizeof(int)) ||
-            !ps_grow(&change_log->val, (size_t) log_len, sizeof(double)))
-        {
-            return false;
-        }
-        change_log->cap = log_len;
-    }
-
-    int64_t log_start = 0;
-    for (int ii = 0; ii < dton_work->targets.n_targets; ++ii)
-    {
-        DtonTarget *target = dton_work->targets.list + ii;
-        int64_t room = target->log_end;
-        target->log_start = log_start;
-        target->log_end = log_start;
-        log_start += room;
-    }
-    return true;
-}
-
-/* Updates what depends on a swept row whose entries now occupy
-   [start, start + new_len): its size, activity, sides and worklists. */
-static void dton_sweep_row_finish(Problem *prob, int row, int old_len, int new_len,
-                                  double side_shift, int *deferred, int *n_deferred)
-{
-    Constraints *constraints = prob->constraints;
-    Matrix *A = constraints->A;
-    RowTag *row_tags = constraints->row_tags;
-    int64_t start = A->p[row].start;
-
-    assert(new_len <= old_len);
-    A->p[row].end = start + new_len;
-    constraints->state->row_sizes[row] = new_len;
-    A->nnz -= (size_t) (old_len - new_len);
-    DEBUG(ASSERT_INCREASING_I(A->i + start, (size_t) new_len););
-    DEBUG(ASSERT_NO_ZEROS_D(A->x + start, (size_t) new_len););
-
-    /* Recompute the row's activity from scratch, keeping its status. A
-       NOT_ADDED row that gains a computable side is promoted. */
-    if (new_len > 0)
-    {
-        Activity *act = constraints->state->activities + row;
-        uint8_t old_status = act->status;
-        Activity_init(act, A->x + start, A->i + start, new_len, constraints->bounds,
-                      constraints->col_tags);
-        act->status = old_status;
-        if (old_status == NOT_ADDED && (act->n_inf_min == 0 || act->n_inf_max == 0))
-        {
-            act->status = ADDED;
-            iVec_append(constraints->state->updated_activities, row);
-        }
-    }
-
-    /* Shift the finite sides by the constants of the substitutions. */
-    if (side_shift != 0.0)
-    {
-        if (!HAS_TAG(row_tags[row], R_TAG_LHS_INF))
-        {
-            constraints->lhs[row] =
-                sub_cancelling(constraints->lhs[row], side_shift);
-        }
-        if (!HAS_TAG(row_tags[row], R_TAG_RHS_INF))
-        {
-            constraints->rhs[row] =
-                sub_cancelling(constraints->rhs[row], side_shift);
-        }
-    }
-
-    /* Push the row onto the worklist of its new size. A singleton or doubleton
-       row whose size did not change is already on its worklist. */
-    switch (new_len)
-    {
-        case 0:
-            iVec_append(constraints->state->empty_rows, row);
-            break;
-        case 1:
-            if (old_len != 1)
-            {
-                iVec_append(constraints->state->ston_rows, row);
-            }
-            break;
-        case 2:
-            if (HAS_TAG(row_tags[row], R_TAG_EQ) && old_len != 2)
-            {
-                deferred[(*n_deferred)++] = row;
-            }
-            break;
-        default:
-            break;
-    }
-}
+/* Phase 4 of a round: substitutes the eliminated columns in the constraints, as
+   one row edit (RowEdits.h), and in the objective. */
 
 double dton_accumulate_row(DtonWorkspace *dton_work, const Matrix *A, int row)
 {
@@ -201,13 +59,12 @@ double dton_accumulate_row(DtonWorkspace *dton_work, const Matrix *A, int row)
 /* Rewrites a row of A in place. Every entry of an eliminated column moves
    onto the surviving column it is expressed in. A modified entry that
    cancelled to zero is dropped. The other entries are kept unchanged. */
-static void dton_sweep_row(Problem *prob, DtonWorkspace *dton_work, int row,
-                           int *deferred, int *n_deferred)
+static void dton_sweep_row(Problem *prob, DtonWorkspace *dton_work, int row)
 {
     Constraints *constraints = prob->constraints;
     Matrix *A = constraints->A;
+    RowEdits *edits = &constraints->row_edits;
     int64_t start = A->p[row].start;
-    int old_len = row_range_length(A->p[row]);
     SparseAccumulator *acc = &dton_work->acc;
 
     double side_shift = dton_accumulate_row(dton_work, A, row);
@@ -233,82 +90,53 @@ static void dton_sweep_row(Problem *prob, DtonWorkspace *dton_work, int row,
         /* log modified entries for updating AT later */
         if (modified)
         {
-            dton_log_push(dton_work, dton_work->targets.col_to_target[col], row,
-                          keep ? val : 0.0);
+            log_col_change(edits, dton_work->col_to_target[col], row,
+                           keep ? val : 0.0);
         }
     }
-    int new_len = (int) (write_pos - start);
-
-    dton_sweep_row_finish(prob, row, old_len, new_len, side_shift, deferred,
-                          n_deferred);
+    finish_row_rewrite(constraints, row, (int) (write_pos - start), side_shift);
 }
 
-/* Collects the surviving columns that the round changes, decides whether the
-   round merges its changes into AT or rebuilds it, and lays out the change log
-   of a merge round. */
-static void dton_collect_targets(Problem *prob, DtonWorkspace *dton_work)
+/* Declares the surviving columns and how many changes each can receive. */
+static void dton_declare_targets(Constraints *constraints, DtonWorkspace *dton_work)
 {
-    const int *col_sizes = prob->constraints->state->col_sizes;
+    const int *col_sizes = constraints->state->col_sizes;
     const DtonSubsts *substs = &dton_work->substs;
-    DtonTargets *targets = &dton_work->targets;
+    int *col_to_target = dton_work->col_to_target;
 
-    /* Collect the columns that eliminated columns are mapped onto (the only
-       surviving columns that change this round). */
-    double affected_nnz = 0.0;
-    int64_t log_len = 0;
-    targets->n_targets = 0;
     for (int idx = 0; idx < substs->n_recs; ++idx)
     {
         const DtonSubst *rec = substs->recs + idx;
-        int target_index = targets->col_to_target[rec->target];
-        if (target_index < 0)
+        if (col_to_target[rec->target] < 0)
         {
-            target_index = targets->n_targets++;
-            targets->col_to_target[rec->target] = target_index;
-            targets->list[target_index].col = rec->target;
-            targets->list[target_index].log_end = 0;
-            affected_nnz += col_sizes[rec->target];
+            col_to_target[rec->target] = add_changed_col(constraints, rec->target);
         }
-        targets->list[target_index].log_end += col_sizes[rec->k];
-        affected_nnz += col_sizes[rec->k];
-        log_len += col_sizes[rec->k];
+        expect_col_changes(constraints, col_to_target[rec->target],
+                           col_sizes[rec->k]);
     }
-
-    /* A failed log allocation turns the round into a rebuild. */
-    dton_work->merge_round =
-        dton_merge_pays_off(dton_work, prob->constraints, affected_nnz) &&
-        dton_log_layout(dton_work, log_len);
 }
 
-/* Applies the round to A, the lhs and rhs, activities, worklists and objective */
-void dton_apply(Problem *prob, DtonWorkspace *dton_work, int *deferred,
-                int *n_deferred)
+void dton_apply(Problem *prob, DtonWorkspace *dton_work)
 {
     Constraints *constraints = prob->constraints;
-    Matrix *A = constraints->A;
     const Matrix *AT = constraints->AT; /* pre-round transpose, read-only */
-    RowTag *row_tags = constraints->row_tags;
-    ColTag *col_tags = constraints->col_tags;
-    int *row_sizes = constraints->state->row_sizes;
-    int *col_sizes = constraints->state->col_sizes;
+    const RowTag *row_tags = constraints->row_tags;
     Objective *obj = prob->obj;
     const DtonSubsts *substs = &dton_work->substs;
     uint64_t *swept_rows = dton_work->swept_rows;
 
-    /* mark the owner rows as inactive. A row claimed by dton_cascade still
-       holds the entries its substitutions remove. */
+    open_row_edit(constraints);
+
+    /* drop the owner rows. A row claimed by dton_cascade still holds the
+       entries its substitutions remove. */
     for (int idx = 0; idx < substs->n_recs; ++idx)
     {
-        int i = substs->recs[idx].owner;
-        assert(row_sizes[i] >= 2 && !HAS_TAG(row_tags[i], R_TAG_INACTIVE));
-        RESET_TAG(row_tags[i], R_TAG_INACTIVE);
-        A->nnz -= (size_t) row_sizes[i];
-        row_sizes[i] = SIZE_INACTIVE_ROW;
-        A->p[i].end = A->p[i].start;
+        assert(constraints->state->row_sizes[substs->recs[idx].owner] >= 2);
+        drop_row(constraints, substs->recs[idx].owner);
     }
 
-    /* collect the surviving columns that the eliminated columns are mapped onto */
-    dton_collect_targets(prob, dton_work);
+    dton_declare_targets(constraints, dton_work);
+    begin_row_rewrites(constraints);
 
     /* mark rows that need to be updated (ie., rows with eliminated columns)
        and zero the counts of dton_cascade, which cover the same rows */
@@ -336,12 +164,12 @@ void dton_apply(Problem *prob, DtonWorkspace *dton_work, int *deferred,
         {
             if (word & 1)
             {
-                dton_sweep_row(prob, dton_work, row, deferred, n_deferred);
+                dton_sweep_row(prob, dton_work, row);
             }
         }
     }
 
-    /* substitute the eliminated columns in the objective and mark them inactive */
+    /* substitute the eliminated columns in the objective and drop them */
     for (int ii = 0; ii < substs->n_recs; ++ii)
     {
         const DtonSubst *rec = substs->recs + substs->order[ii];
@@ -355,73 +183,16 @@ void dton_apply(Problem *prob, DtonWorkspace *dton_work, int *deferred,
             sub_var_in_obj_dton(obj, rec->k, rec->target, rec->mult, rec->shift);
         }
 
-        assert(!HAS_TAG(col_tags[rec->k], C_TAG_INACTIVE));
-        RESET_TAG(col_tags[rec->k], C_TAG_INACTIVE);
-        col_sizes[rec->k] = SIZE_INACTIVE_COL;
+        drop_col(constraints, rec->k);
         mark_P_row_inactive(prob, rec->k);
     }
-}
 
-/* Merges the change log into AT, one column at a time. Returns false if the
-   tail of AT runs out of room, and the caller then rebuilds. A partial merge
-   is harmless because the rebuild only reads A. */
-static bool dton_merge_into_AT(Problem *prob, DtonWorkspace *dton_work)
-{
-    Constraints *constraints = prob->constraints;
-    Matrix *AT = constraints->AT;
-    const DtonLog *change_log = &dton_work->log;
+    /* bring A transpose and the changed columns up to date */
+    close_row_edit(constraints);
 
-    /* mark eliminated columns as empty in AT */
-    for (int idx = 0; idx < dton_work->substs.n_recs; ++idx)
+    const RowEdits *edits = &constraints->row_edits;
+    for (int ii = 0; ii < edits->n_cols; ++ii)
     {
-        int k = dton_work->substs.recs[idx].k;
-        AT->p[k].end = AT->p[k].start;
-    }
-
-    /* Every surviving column that the round changed has its own segment of the
-       log. Merge each segment into its column. Entries in the inactive owner
-       rows are dropped. */
-    for (int ii = 0; ii < dton_work->targets.n_targets; ++ii)
-    {
-        const DtonTarget *target = dton_work->targets.list + ii;
-        if (!constraints_update_col(constraints, target->col,
-                                    change_log->row + target->log_start,
-                                    change_log->val + target->log_start,
-                                    (int) (target->log_end - target->log_start)))
-        {
-            /* if the merge fails for one column, we must rebuild AT from
-               scratch */
-            return false;
-        }
-    }
-
-    AT->nnz = constraints->A->nnz;
-    return true;
-}
-
-/* Brings AT up to date (so it is consistent with A). Then updates the size,
-   worklists and locks of each changed surviving column. */
-void dton_update_AT(Problem *prob, DtonWorkspace *dton_work)
-{
-    Constraints *constraints = prob->constraints;
-
-    /* try to merge the changes into AT */
-    if (dton_work->merge_round)
-    {
-        dton_work->merge_round = dton_merge_into_AT(prob, dton_work);
-    }
-
-    /* if the merge round failed, we need to rebuild AT from scratch */
-    if (!dton_work->merge_round)
-    {
-        constraints_rebuild_AT(constraints);
-    }
-    assert(constraints->AT->nnz == constraints->A->nnz);
-
-    for (int ii = 0; ii < dton_work->targets.n_targets; ++ii)
-    {
-        int col = dton_work->targets.list[ii].col;
-        dton_work->targets.col_to_target[col] = -1;
-        constraints_recount_col(constraints, col);
+        dton_work->col_to_target[edits->cols[ii].col] = -1;
     }
 }

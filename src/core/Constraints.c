@@ -44,6 +44,7 @@ Constraints *constraints_new(Matrix *A, Matrix *AT, double *lhs, double *rhs,
     constraints->AT = AT;
     constraints->AT_slots.cap = NULL;
     constraints->AT_slots_valid = false;
+    constraints->row_edits = (RowEdits) {.rebuild_frac = ROW_EDITS_REBUILD_FRAC};
     constraints->bounds = bounds;
     constraints->state = state;
     constraints->row_tags = row_tags;
@@ -66,6 +67,9 @@ void free_constraints(Constraints *constraints)
     free_matrix(constraints->A);
     free_matrix(constraints->AT);
     PS_FREE(constraints->AT_slots.cap);
+    PS_FREE(constraints->row_edits.cols);
+    PS_FREE(constraints->row_edits.log_row);
+    PS_FREE(constraints->row_edits.log_val);
     PS_FREE(constraints->bounds);
     PS_FREE(constraints->row_tags);
     PS_FREE(constraints->col_tags);

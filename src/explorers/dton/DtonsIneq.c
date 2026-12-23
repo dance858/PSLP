@@ -216,18 +216,19 @@ void dton_tighten_columns(Problem *prob)
     }
 }
 
-void dton_tighten_changed_columns(Problem *prob, const DtonTargets *targets)
+void dton_tighten_changed_columns(Problem *prob)
 {
     Constraints *constraints = prob->constraints;
+    const RowEdits *edits = &constraints->row_edits;
     const Matrix *AT = constraints->AT;
     const State *state = constraints->state;
     const RowTag *row_tags = constraints->row_tags;
 
     /* The round changed the entries and bounds of these columns, so only the
        two-entry rows holding one of them can test differently now. */
-    for (int ii = 0; ii < targets->n_targets; ++ii)
+    for (int ii = 0; ii < edits->n_cols; ++ii)
     {
-        int j = targets->list[ii].col;
+        int j = edits->cols[ii].col;
         for (int64_t p = AT->p[j].start; p < AT->p[j].end; ++p)
         {
             int i = AT->i[p];

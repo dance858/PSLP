@@ -35,11 +35,14 @@
 #define Activity_init pslp_Activity_init
 #define P_row_has_diagonal pslp_P_row_has_diagonal
 #define activities_init_rows pslp_activities_init_rows
+#define add_changed_col pslp_add_changed_col
+#define begin_row_rewrites pslp_begin_row_rewrites
 #define bound_tightening_single_row pslp_bound_tightening_single_row
 #define change_sides_of_ineq pslp_change_sides_of_ineq
 #define check_activities pslp_check_activities
 #define clean_small_coeff_A pslp_clean_small_coeff_A
 #define clean_state pslp_clean_state
+#define close_row_edit pslp_close_row_edit
 #define colTagPtr_shrink pslp_colTagPtr_shrink
 #define colour_refinement_free pslp_colour_refinement_free
 #define colour_refinement_new pslp_colour_refinement_new
@@ -72,6 +75,8 @@
 #define diagonal_P_add pslp_diagonal_P_add
 #define diagonal_P_alloc pslp_diagonal_P_alloc
 #define diagonal_only_P_entry pslp_diagonal_only_P_entry
+#define drop_col pslp_drop_col
+#define drop_row pslp_drop_row
 #define dton_P_flags pslp_dton_P_flags
 #define dton_accumulate_row pslp_dton_accumulate_row
 #define dton_apply pslp_dton_apply
@@ -86,12 +91,13 @@
 #define dton_tighten_changed_columns pslp_dton_tighten_changed_columns
 #define dton_tighten_columns pslp_dton_tighten_columns
 #define dton_transfer_bounds pslp_dton_transfer_bounds
-#define dton_update_AT pslp_dton_update_AT
 #define dton_workspace_free pslp_dton_workspace_free
 #define dton_workspace_init pslp_dton_workspace_init
 #define dton_workspace_new pslp_dton_workspace_new
 #define empty_cols_drained pslp_empty_cols_drained
+#define expect_col_changes pslp_expect_col_changes
 #define find_parallel_rows pslp_find_parallel_rows
+#define finish_row_rewrite pslp_finish_row_rewrite
 #define fix_col pslp_fix_col
 #define fix_col_to_negative_inf pslp_fix_col_to_negative_inf
 #define fix_col_to_positive_inf pslp_fix_col_to_positive_inf
@@ -146,6 +152,7 @@
 #define new_state pslp_new_state
 #define new_work pslp_new_work
 #define objective_new pslp_objective_new
+#define open_row_edit pslp_open_row_edit
 #define parallel_radix_sort_rows pslp_parallel_radix_sort_rows
 #define polish_z pslp_polish_z
 #define postsolve_info_free pslp_postsolve_info_free
@@ -197,6 +204,7 @@
 #define row_differencing_map_duals pslp_row_differencing_map_duals
 #define row_differencing_matrix_new pslp_row_differencing_matrix_new
 #define row_differencing_postsolve_duals pslp_row_differencing_postsolve_duals
+#define row_edits_reserve pslp_row_edits_reserve
 #define row_slots_init pslp_row_slots_init
 #define run_debugger pslp_run_debugger
 #define run_debugger_problem pslp_run_debugger_problem
