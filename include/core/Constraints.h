@@ -22,6 +22,7 @@
 #include <stdbool.h>
 
 #include "PSLP_API.h"
+#include "RowEdits.h"
 #include "RowSlots.h"
 #include "Tags.h"
 #include <stddef.h>
@@ -51,6 +52,9 @@ typedef struct Constraints
     /* room of each column in AT, invalid after AT is rebuilt */
     RowSlots AT_slots;
     bool AT_slots_valid;
+
+    /* the row-edit transaction, see RowEdits.h */
+    RowEdits row_edits;
 
     // bounds for each variable
     struct Bound *bounds;

@@ -24,8 +24,6 @@
 #include "State.h"
 #include "Workspace.h"
 
-#define REBUILD_FRAC 0.25
-
 /* allocation but no initialization */
 DtonWorkspace *dton_workspace_new(size_t n_rows, size_t n_cols)
 {
@@ -33,7 +31,6 @@ DtonWorkspace *dton_workspace_new(size_t n_rows, size_t n_cols)
     RETURN_PTR_IF_NULL(dton_work, NULL);
     dton_work->n_rows = (int) n_rows;
     dton_work->n_cols = (int) n_cols;
-    dton_work->rebuild_frac = REBUILD_FRAC;
 
     dton_work->swept_rows = (uint64_t *) ps_calloc(
         (size_t) bitmap_words(dton_work->n_rows), sizeof(uint64_t));
@@ -60,13 +57,10 @@ void dton_workspace_free(DtonWorkspace *dton_work)
     PS_FREE(dton_work->substs.succ);
     PS_FREE(dton_work->substs.drop_priority);
     PS_FREE(dton_work->substs.stamp);
-    PS_FREE(dton_work->targets.list);
     PS_FREE(dton_work->swept_rows);
     PS_FREE(dton_work->acc.value);
     PS_FREE(dton_work->acc.flags);
     PS_FREE(dton_work->claimed_in_row);
-    PS_FREE(dton_work->log.row);
-    PS_FREE(dton_work->log.val);
     PS_FREE(dton_work);
 }
 
@@ -82,7 +76,7 @@ void dton_workspace_init(DtonWorkspace *dton_work, Work *work)
         col_to_target[k] = -1;
     }
     dton_work->substs.col_subst = col_subst;
-    dton_work->targets.col_to_target = col_to_target;
+    dton_work->col_to_target = col_to_target;
     dton_work->sort_aux = work->mappings->cols;
     dton_work->cand_rows = work->mappings->rows;
     sparse_accumulator_init(&dton_work->acc, work->radix_aux, dton_work->acc.value,
@@ -98,7 +92,6 @@ PresolveStatus remove_dton_eq_rows(Problem *prob)
     DtonWorkspace *dton_work = work->dton;
     dton_workspace_init(dton_work, work);
     iVec *dton_rows = state->dton_rows;
-    int *deferred = work->iwork_n_rows;
 
     assert(state->ston_rows->len == 0);
     assert(state->empty_rows->len == 0);
@@ -110,13 +103,13 @@ PresolveStatus remove_dton_eq_rows(Problem *prob)
 
     while (dton_rows->len > 0)
     {
-        int n_deferred = 0;
-
         DEBUG(verify_no_duplicates_sort(dton_rows));
 
-        /* determine which columns to subtitute */
-        bool progress = dton_claim(prob, dton_work, deferred, &n_deferred);
-        dton_compose(dton_work, deferred, &n_deferred);
+        /* Determine which columns to substitute. From here on the worklist
+           holds the rows of the next round: the ones the round defers and
+           the doubleton rows it creates. */
+        bool progress = dton_claim(prob, dton_work);
+        dton_compose(dton_work, dton_rows);
         dton_cascade(prob, dton_work);
         progress = progress && dton_work->substs.n_recs > 0;
 
@@ -134,9 +127,8 @@ PresolveStatus remove_dton_eq_rows(Problem *prob)
                 return INFEASIBLE;
             }
 
-            /* apply the round to A, then bring A transpose up to date */
-            dton_apply(prob, dton_work, deferred, &n_deferred);
-            dton_update_AT(prob, dton_work);
+            /* apply the round to A and A transpose */
+            dton_apply(prob, dton_work);
 
             /* clear the substituted columns for the next round. */
             for (int idx = 0; idx < dton_work->substs.n_recs; ++idx)
@@ -144,14 +136,6 @@ PresolveStatus remove_dton_eq_rows(Problem *prob)
                 dton_work->substs.col_subst[dton_work->substs.recs[idx].k] = -1;
             }
             dton_work->substs.n_recs = 0;
-        }
-
-        /* refresh the list of dton_rows for the next round */
-        iVec_clear_no_resize(dton_rows);
-        if (n_deferred > 0)
-        {
-            DEBUG(verify_no_duplicates_sort_ptr(deferred, (size_t) n_deferred));
-            iVec_append_array(dton_rows, deferred, (size_t) n_deferred);
         }
 
         /* Without progress the deferred rows are the ones the round cannot
@@ -165,7 +149,7 @@ PresolveStatus remove_dton_eq_rows(Problem *prob)
         }
 
         /* the round may have freed rows for phase 0 */
-        dton_tighten_changed_columns(prob, &dton_work->targets);
+        dton_tighten_changed_columns(prob);
     }
 
     DEBUG(verify_problem_up_to_date(constraints));

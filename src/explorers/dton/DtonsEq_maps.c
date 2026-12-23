@@ -86,7 +86,7 @@ int dton_choose_subst_qp(const double *row_vals, int col_size0, int col_size1,
     return sub0 ? 0 : 1;
 }
 
-bool dton_reserve_records(DtonWorkspace *dton_work, size_t n_records)
+bool dton_reserve_records(Problem *prob, DtonWorkspace *dton_work, size_t n_records)
 {
     if (n_records <= (size_t) dton_work->substs.cap)
     {
@@ -99,7 +99,7 @@ bool dton_reserve_records(DtonWorkspace *dton_work, size_t n_records)
     ok &= ps_grow(&dton_work->substs.drop_priority, n_records, sizeof(int));
     ok &= ps_grow(&dton_work->substs.depth, n_records, sizeof(int));
     ok &= ps_grow(&dton_work->substs.stamp, n_records, sizeof(int));
-    ok &= ps_grow(&dton_work->targets.list, n_records, sizeof(DtonTarget));
+    ok &= row_edits_reserve(prob->constraints, n_records);
     if (!ok)
     {
         return false;
@@ -154,9 +154,9 @@ int dton_push_record(DtonWorkspace *dton_work, int i, int k, int j, double aik,
 }
 
 /* For every doubleton equality row, choose one column to substitute. If the chosen
-   column is already claimed by another row, the row is deferred to the next round */
-bool dton_claim(Problem *prob, DtonWorkspace *dton_work, int *deferred,
-                int *n_deferred)
+   column is already claimed by another row, the row is deferred to the next round:
+   the deferred rows are the ones left on the worklist. */
+bool dton_claim(Problem *prob, DtonWorkspace *dton_work)
 {
     Constraints *constraints = prob->constraints;
     const Matrix *A = constraints->A;
@@ -164,20 +164,23 @@ bool dton_claim(Problem *prob, DtonWorkspace *dton_work, int *deferred,
     const State *state = constraints->state;
     const int *row_sizes = state->row_sizes;
     const int *col_sizes = state->col_sizes;
-    const iVec *dton_rows = state->dton_rows;
+    iVec *dton_rows = state->dton_rows;
+    size_t n_rows = dton_rows->len;
+    size_t n_deferred = 0;
 
     dton_work->substs.n_recs = 0;
 
-    int i, ii, col0, col1, subst, stay, k;
+    int i, col0, col1, subst, stay, k;
 
     /* Every worklist row claims at most one record, and the changed surviving
        columns are bounded by the records. */
-    if (!dton_reserve_records(dton_work, (size_t) dton_rows->len))
+    if (!dton_reserve_records(prob, dton_work, n_rows))
     {
+        iVec_clear_no_resize(dton_rows);
         return false;
     }
 
-    for (ii = 0; ii < dton_rows->len; ++ii)
+    for (size_t ii = 0; ii < n_rows; ++ii)
     {
         i = dton_rows->data[ii];
 
@@ -210,7 +213,7 @@ bool dton_claim(Problem *prob, DtonWorkspace *dton_work, int *deferred,
            substitute is already claimed by another row */
         if (subst < 0 || dton_work->substs.col_subst[cols[subst]] >= 0)
         {
-            deferred[(*n_deferred)++] = i;
+            dton_rows->data[n_deferred++] = i;
             continue;
         }
         stay = 1 - subst;
@@ -220,13 +223,14 @@ bool dton_claim(Problem *prob, DtonWorkspace *dton_work, int *deferred,
         dton_push_record(dton_work, i, k, cols[stay], vals[subst], vals[stay],
                          rhs[i], Pkk[subst]);
     }
+    dton_rows->len = n_deferred;
     return true;
 }
 
 /* Map substituted columns onto the round's survivors. Cycles are broken by
    ignoring the substitution done by the row with largest index. The row
-   for the ignored substitution is appended to 'deferred'. */
-void dton_compose(DtonWorkspace *dton_work, int *deferred, int *n_deferred)
+   for the ignored substitution is appended to the worklist 'dton_rows'. */
+void dton_compose(DtonWorkspace *dton_work, iVec *dton_rows)
 {
     DtonSubst *recs = dton_work->substs.recs;
     int *col_subst = dton_work->substs.col_subst;
@@ -246,7 +250,7 @@ void dton_compose(DtonWorkspace *dton_work, int *deferred, int *n_deferred)
     }
 
     /* break cycles by ignoring the substitution done by the row with largest idx */
-    int *dropped = deferred + *n_deferred;
+    int *dropped = dton_work->cand_rows; /* free until dton_cascade */
     int n_dropped = compute_chain_depths(n_recs, succ, drop_priority, depth, order,
                                          dropped, stamp, dton_work->acc.touched);
 
@@ -280,9 +284,8 @@ void dton_compose(DtonWorkspace *dton_work, int *deferred, int *n_deferred)
     {
         int idx = dropped[ii];
         col_subst[recs[idx].k] = -1;
-        dropped[ii] = recs[idx].owner;
+        iVec_append(dton_rows, recs[idx].owner);
     }
-    *n_deferred += n_dropped;
 
     int *new_index = stamp;
     int out = 0;

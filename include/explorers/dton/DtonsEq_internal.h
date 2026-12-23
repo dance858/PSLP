@@ -24,6 +24,7 @@
 
 #include "DtonsEq.h"
 #include "SparseAccumulator.h"
+#include "iVec.h"
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -60,42 +61,12 @@ typedef struct DtonSubsts
     int *succ; /* [cap] compute_chain_depths input: record of the stay column */
     int *drop_priority; /* [cap] compute_chain_depths input: owner row */
     int *stamp;         /* [cap] compute_chain_depths scratch */
-    int cap;            /* also sizes DtonTargets.list */
+    int cap;
     int n_recs;
     int n_first;    /* records [n_first, n_recs) were claimed by dton_cascade */
     int *col_subst; /* [n_cols] record index of a claimed column, -1 otherwise. Reset
                        through recs. */
 } DtonSubsts;
-
-/* Phases 4-5: a surviving column that the round changes. Its part of the
-   change log is [log_start, log_end). */
-typedef struct DtonTarget
-{
-    int col;
-    int64_t log_start;
-    int64_t log_end;
-} DtonTarget;
-
-typedef struct DtonTargets
-{
-    DtonTarget *list; /* [DtonSubsts.cap] each changed column once */
-    int n_targets;
-    int *col_to_target; /* [n_cols] index into list, -1 otherwise. Reset through
-                           list. dton_cascade marks the round's surviving
-                           columns with 0 and resets them before it returns. */
-} DtonTargets;
-
-/* Phases 4-5: change log of the sweep, one (row, value) tuple for every entry
-   of a surviving column the sweep changed, with value 0 for an entry that was
-   dropped (A holds no exact zeros, so 0 marks a delete). Every changed column
-   has its own segment with rows ascending, which the merge applies onto the
-   old column. */
-typedef struct DtonLog
-{
-    int *row;
-    double *val;
-    int64_t cap;
-} DtonLog;
 
 /* Scratch for the doubleton eliminator (work->dton). It is per round or per
    row and is reset through the round's own lists. */
@@ -104,7 +75,8 @@ typedef struct DtonWorkspace
     int n_rows; /* rows of A at allocation */
     int n_cols; /* cols of A at allocation */
     DtonSubsts substs;
-    DtonTargets targets;
+    int *col_to_target;   /* [n_cols] index of a surviving column in the row edit,
+                             -1 otherwise. Also the marks of dton_cascade. */
     uint64_t *swept_rows; /* [ceil(n_rows / 64)] bitmap of the rows the round sweeps.
                              Zero between rounds. */
     SparseAccumulator acc;
@@ -113,11 +85,6 @@ typedef struct DtonWorkspace
                             dton_cascade and zeroed by dton_apply */
     int *cand_rows;      /* [n_rows] dton_cascade's stack of candidate rows,
                             borrowed */
-    DtonLog log;
-    bool merge_round; /* the round logs its changes and merges them into A
-                         transpose. Otherwise A transpose is rebuilt. */
-    /* For the tests. Nothing depends on it for correctness. */
-    double rebuild_frac; /* rebuild when the affected nnz > frac * nnz (0.25) */
 } DtonWorkspace;
 
 /* Accumulator flag: a substitution contributed to the column. */
@@ -163,12 +130,14 @@ int dton_choose_subst_qp(const double *row_vals, int col_size0, int col_size1,
    pushed until the row is tight, and puts it on the worklist. */
 void dton_tighten_columns(struct Problem *prob);
 
-/* Same as dton_tighten_columns, but no full rescan */
-void dton_tighten_changed_columns(struct Problem *prob, const DtonTargets *targets);
+/* Same as dton_tighten_columns, but only for the columns that the last row
+   edit changed. */
+void dton_tighten_changed_columns(struct Problem *prob);
 
-/* Reserves the round's per-record arrays for n_records records. False if an
-   allocation fails. */
-bool dton_reserve_records(DtonWorkspace *dton_work, size_t n_records);
+/* Reserves the round's per-record arrays, and the changed columns of its row
+   edit, for n_records records. False if an allocation fails. */
+bool dton_reserve_records(struct Problem *prob, DtonWorkspace *dton_work,
+                          size_t n_records);
 
 /* The flags of a column pair for dton_choose_subst_qp: in_P[t] when column t is
    in P, sub[t] when it can be substituted into the other one without fill-in,
@@ -182,13 +151,14 @@ void dton_P_flags(const struct Problem *prob, int col0, int col1, bool *in_P,
 int dton_push_record(DtonWorkspace *dton_work, int i, int k, int j, double aik,
                      double aij, double rhs, double Pkk);
 
-/* Phase 1: claims the substituted column of every eliminable row. False if
-   the round's records could not be reserved. */
-bool dton_claim(struct Problem *prob, DtonWorkspace *dton_work, int *deferred,
-                int *n_deferred);
+/* Phase 1: claims the substituted column of every eliminable row and leaves
+   the rows it defers on the worklist. False if the round's records could not
+   be reserved. */
+bool dton_claim(struct Problem *prob, DtonWorkspace *dton_work);
 
-/* Phase 2: composes the substitution chains and breaks cycles. */
-void dton_compose(DtonWorkspace *dton_work, int *deferred, int *n_deferred);
+/* Phase 2: composes the substitution chains and breaks cycles. The owner row
+   of a broken link is appended to the worklist 'dton_rows'. */
+void dton_compose(DtonWorkspace *dton_work, iVec *dton_rows);
 
 /* Phase 2b: claims the rows that the round's substitutions turn into doubleton
    equalities, cascade after cascade, and appends their records to the depths
@@ -209,11 +179,7 @@ PresolveStatus dton_transfer_bounds(struct Problem *prob, DtonWorkspace *dton_wo
    INFEASIBLE if such a transfer contradicts a bound. */
 PresolveStatus dton_record(struct Problem *prob, DtonWorkspace *dton_work);
 
-/* Phase 4: applies the round to A, the row sides, worklists and objective. */
-void dton_apply(struct Problem *prob, DtonWorkspace *dton_work, int *deferred,
-                int *n_deferred);
-
-/* Phase 5: brings A transpose up to date. */
-void dton_update_AT(struct Problem *prob, DtonWorkspace *dton_work);
+/* Phase 4: applies the round to the constraints and the objective. */
+void dton_apply(struct Problem *prob, DtonWorkspace *dton_work);
 
 #endif

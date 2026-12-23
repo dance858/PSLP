@@ -61,7 +61,7 @@ static int dton_cascade_claim(Problem *prob, DtonWorkspace *dton_work, int s)
     const Matrix *A = constraints->A;
     const int *col_sizes = constraints->state->col_sizes;
     DtonSubsts *substs = &dton_work->substs;
-    const int *col_to_target = dton_work->targets.col_to_target;
+    const int *col_to_target = dton_work->col_to_target;
     SparseAccumulator *acc = &dton_work->acc;
 
     assert(constraints->lhs[s] == constraints->rhs[s] &&
@@ -114,7 +114,7 @@ static int dton_cascade_claim(Problem *prob, DtonWorkspace *dton_work, int s)
     assert(acc->flags[k] == 0); /* pristine coefficient */
 
     if (substs->n_recs == substs->cap &&
-        !dton_reserve_records(dton_work, 2 * (size_t) substs->cap))
+        !dton_reserve_records(prob, dton_work, 2 * (size_t) substs->cap))
     {
         return -1;
     }
@@ -122,7 +122,7 @@ static int dton_cascade_claim(Problem *prob, DtonWorkspace *dton_work, int s)
        every record before it */
     int idx = dton_push_record(dton_work, s, k, cols[1 - subst], vals[subst],
                                vals[1 - subst], rhs, Pkk[subst]);
-    dton_work->targets.col_to_target[cols[1 - subst]] = 0;
+    dton_work->col_to_target[cols[1 - subst]] = 0;
     assert(substs->n_first > 0);
     int below = idx == substs->n_first ? substs->depth[substs->order[0]]
                                        : substs->depth[idx - 1];
@@ -137,7 +137,7 @@ void dton_cascade(Problem *prob, DtonWorkspace *dton_work)
     Constraints *constraints = prob->constraints;
     const int *row_sizes = constraints->state->row_sizes;
     DtonSubsts *substs = &dton_work->substs;
-    int *col_to_target = dton_work->targets.col_to_target;
+    int *col_to_target = dton_work->col_to_target;
     int n_first = substs->n_recs;
     int n_cand = 0;
 
