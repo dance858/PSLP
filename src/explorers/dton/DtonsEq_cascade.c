@@ -98,8 +98,7 @@ static int dton_cascade_claim(Problem *prob, DtonWorkspace *dton_work, int s)
     double rhs = constraints->rhs[s] - side_shift;
 
     bool in_P[2], sub[2];
-    double Pkk[2];
-    dton_P_flags(prob, cols[0], cols[1], in_P, sub, Pkk);
+    dton_P_flags(prob, cols[0], cols[1], in_P, sub);
     int subst = dton_choose_subst_qp(vals, col_sizes[cols[0]], col_sizes[cols[1]],
                                      in_P[0], in_P[1], sub[0], sub[1]);
 
@@ -121,7 +120,7 @@ static int dton_cascade_claim(Problem *prob, DtonWorkspace *dton_work, int s)
     /* the row's claimed columns were claimed earlier, so the record ranks above
        every record before it */
     int idx = dton_push_record(dton_work, s, k, cols[1 - subst], vals[subst],
-                               vals[1 - subst], rhs, Pkk[subst]);
+                               vals[1 - subst], rhs);
     dton_work->col_to_target[cols[1 - subst]] = 0;
     assert(substs->n_first > 0);
     int below = idx == substs->n_first ? substs->depth[substs->order[0]]

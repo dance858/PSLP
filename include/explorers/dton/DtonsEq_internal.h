@@ -46,7 +46,6 @@ typedef struct DtonSubst
                     until dton_compose. */
     double shift;
     double rhs; /* right-hand side of the owner row as the record sees it */
-    double Pkk; /* diagonal of a substituted column in P, 0 otherwise */
 } DtonSubst;
 
 /* Phases 1-2: the round's substitutions in claim order, compacted after
@@ -139,16 +138,15 @@ bool dton_reserve_records(struct Problem *prob, DtonWorkspace *dton_work,
                           size_t n_records);
 
 /* The flags of a column pair for dton_choose_subst_qp: in_P[t] when column t is
-   in P, sub[t] when it can be substituted into the other one without fill-in,
-   with Pkk[t] its diagonal (0 unless the column is in P). */
+   in P, sub[t] when it can be substituted into the other one without fill-in. */
 void dton_P_flags(const struct Problem *prob, int col0, int col1, bool *in_P,
-                  bool *sub, double *Pkk);
+                  bool *sub);
 
 /* Appends the record of row i eliminating column k into column j, where
    aij x_j + aik x_k = rhs is the row as the record sees it, with the direct
    link as its chain. Returns the index of the record. */
 int dton_push_record(DtonWorkspace *dton_work, int i, int k, int j, double aik,
-                     double aij, double rhs, double Pkk);
+                     double aij, double rhs);
 
 /* Phase 1: claims the substituted column of every eliminable row and leaves
    the rows it defers on the worklist. False if the round's records could not

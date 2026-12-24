@@ -108,8 +108,7 @@ bool dton_reserve_records(Problem *prob, DtonWorkspace *dton_work, size_t n_reco
     return true;
 }
 
-void dton_P_flags(const Problem *prob, int col0, int col1, bool *in_P, bool *sub,
-                  double *Pkk)
+void dton_P_flags(const Problem *prob, int col0, int col1, bool *in_P, bool *sub)
 {
     const State *state = prob->constraints->state;
     const int *P_row_sizes = state->P_row_sizes;
@@ -119,20 +118,19 @@ void dton_P_flags(const Problem *prob, int col0, int col1, bool *in_P, bool *sub
     in_P[1] = col_in_P(state, col1);
     sub[0] = false;
     sub[1] = false;
-    Pkk[0] = 0.0;
-    Pkk[1] = 0.0;
     if (in_P[0] && in_P[1])
     {
         /* only symmetry is checked on input, so a diagonal is not given */
-        sub[0] = diagonal_only_P_entry(P, P_row_sizes, col0, Pkk) &&
+        double diagonal; /* not used here */
+        sub[0] = diagonal_only_P_entry(P, P_row_sizes, col0, &diagonal) &&
                  P_row_has_diagonal(P, P_row_sizes, col1);
-        sub[1] = diagonal_only_P_entry(P, P_row_sizes, col1, Pkk + 1) &&
+        sub[1] = diagonal_only_P_entry(P, P_row_sizes, col1, &diagonal) &&
                  P_row_has_diagonal(P, P_row_sizes, col0);
     }
 }
 
 int dton_push_record(DtonWorkspace *dton_work, int i, int k, int j, double aik,
-                     double aij, double rhs, double Pkk)
+                     double aij, double rhs)
 {
     assert(dton_work->substs.n_recs < dton_work->substs.cap);
     int idx = dton_work->substs.n_recs++;
@@ -146,7 +144,6 @@ int dton_push_record(DtonWorkspace *dton_work, int i, int k, int j, double aik,
     rec->mult = -aij / aik;
     rec->shift = rhs / aik;
     rec->rhs = rhs;
-    rec->Pkk = Pkk;
     dton_work->substs.col_subst[k] = idx;
     return idx;
 }
@@ -202,8 +199,7 @@ bool dton_claim(Problem *prob, DtonWorkspace *dton_work)
                         C_TAG_INACTIVE));
 
         bool in_P[2], sub[2];
-        double Pkk[2];
-        dton_P_flags(prob, col0, col1, in_P, sub, Pkk);
+        dton_P_flags(prob, col0, col1, in_P, sub);
         subst = dton_choose_subst_qp(vals, col_sizes[col0], col_sizes[col1], in_P[0],
                                      in_P[1], sub[0], sub[1]);
 
@@ -219,7 +215,7 @@ bool dton_claim(Problem *prob, DtonWorkspace *dton_work)
 
         /* store information about the substitution */
         dton_push_record(dton_work, i, k, cols[stay], vals[subst], vals[stay],
-                         rhs[i], Pkk[subst]);
+                         rhs[i]);
     }
     dton_rows->len = n_deferred;
     return true;
@@ -388,7 +384,9 @@ PresolveStatus dton_record(Problem *prob, DtonWorkspace *dton_work)
     Constraints *constraints = prob->constraints;
     const Matrix *AT = constraints->AT; /* pre-round transpose */
     const double *c = prob->obj->c;     /* pre-round objective */
-    PostsolveInfo *info = constraints->state->postsolve_info;
+    const Matrix *P = prob->obj->P;     /* pre-round, NULL for an LP */
+    const State *state = constraints->state;
+    PostsolveInfo *info = state->postsolve_info;
 
     /* ascending depth: order lists the substitutions by descending depth */
     for (int ii = dton_work->substs.n_recs - 1; ii >= 0; --ii)
@@ -418,9 +416,11 @@ PresolveStatus dton_record(Problem *prob, DtonWorkspace *dton_work)
         }
 #endif
 
-        if (rec->Pkk != 0.0)
+        /* row k of P is its positive diagonal alone, see dton_choose_subst_qp */
+        if (col_in_P(state, k))
         {
-            save_retrieval_deleted_row_zk(info, i, k, aik, rec->Pkk);
+            assert(state->P_row_sizes[k] == 1 && P->i[P->p[k].start] == k);
+            save_retrieval_deleted_row_zk(info, i, k, aik, P->x[P->p[k].start]);
         }
         save_retrieval_added_rows(info, i, rows, col_vals, (size_t) len, aik);
         save_retrieval_sub_col_dton(info, k, rec->target, rec->mult, rec->shift);
