@@ -122,6 +122,7 @@ void dton_apply(Problem *prob, DtonWorkspace *dton_work)
     const Matrix *AT = constraints->AT; /* pre-round transpose, read-only */
     const RowTag *row_tags = constraints->row_tags;
     Objective *obj = prob->obj;
+    const State *state = constraints->state;
     const DtonSubsts *substs = &dton_work->substs;
     uint64_t *swept_rows = dton_work->swept_rows;
 
@@ -173,7 +174,7 @@ void dton_apply(Problem *prob, DtonWorkspace *dton_work)
     for (int ii = 0; ii < substs->n_recs; ++ii)
     {
         const DtonSubst *rec = substs->recs + substs->order[ii];
-        if (rec->Pkk != 0.0)
+        if (col_in_P(state, rec->k))
         {
             sub_diag_var_in_obj_dton(prob, rec->k, rec->target, rec->mult,
                                      rec->shift);
