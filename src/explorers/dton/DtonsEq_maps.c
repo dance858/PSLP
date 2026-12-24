@@ -142,11 +142,9 @@ int dton_push_record(DtonWorkspace *dton_work, int i, int k, int j, double aik,
     rec->j = j;
     rec->aik = aik;
     rec->aij = aij;
-    rec->dir_mult = -aij / aik;
-    rec->dir_shift = rhs / aik;
     rec->target = j;
-    rec->mult = rec->dir_mult;
-    rec->shift = rec->dir_shift;
+    rec->mult = -aij / aik;
+    rec->shift = rhs / aik;
     rec->rhs = rhs;
     rec->Pkk = Pkk;
     dton_work->substs.col_subst[k] = idx;
@@ -261,19 +259,15 @@ void dton_compose(DtonWorkspace *dton_work, iVec *dton_rows)
     for (int ii = n_kept - 1; ii >= 0; --ii)
     {
         int idx = order[ii];
-        DtonSubst *rec = recs + idx;
-        if (depth[idx] == 0)
+        /* a record of depth 0 keeps its direct link */
+        if (depth[idx] > 0)
         {
-            rec->target = rec->j;
-            rec->mult = rec->dir_mult;
-            rec->shift = rec->dir_shift;
-        }
-        else
-        {
+            DtonSubst *rec = recs + idx;
             const DtonSubst *child = recs + succ[idx];
+            double direct = rec->mult;
             rec->target = child->target;
-            rec->mult = rec->dir_mult * child->mult;
-            rec->shift = rec->dir_mult * child->shift + rec->dir_shift;
+            rec->mult = direct * child->mult;
+            rec->shift = direct * child->shift + rec->shift;
         }
     }
 

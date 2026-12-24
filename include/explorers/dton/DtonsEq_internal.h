@@ -42,9 +42,8 @@ typedef struct DtonSubst
     int target; /* composed survivor of the round */
     double aik; /* owner row: aij * x_j + aik * x_k = rhs */
     double aij;
-    double dir_mult; /* x_k = dir_shift + dir_mult * x_j */
-    double dir_shift;
-    double mult; /* x_k = shift + mult * x_target */
+    double mult; /* x_k = shift + mult * x_target. The direct link onto x_j
+                    until dton_compose. */
     double shift;
     double rhs; /* right-hand side of the owner row as the record sees it */
     double Pkk; /* diagonal of a substituted column in P, 0 otherwise */
@@ -107,8 +106,8 @@ static inline void bitmap_set(uint64_t *bits, int index)
 void dton_workspace_init(DtonWorkspace *dton_work, struct Work *work);
 
 /* The sparser column of a doubleton equality row is eliminated unless its
-   coefficient is below this fraction of the other one. Bounds
-   |dir_mult| = |aij / aik| by 1 / DTON_PIVOT_RATIO per link. */
+   coefficient is below this fraction of the other one. Bounds the direct
+   multiplier |aij / aik| by 1 / DTON_PIVOT_RATIO per link. */
 #define DTON_PIVOT_RATIO 1e-1
 
 /* A doubleton equality row stays in the problem when its smaller coefficient

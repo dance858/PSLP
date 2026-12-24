@@ -161,8 +161,8 @@ static char *test_dton_claim_conflict()
     mu_assert("record owner", dton_work->substs.recs[0].owner == 0);
     mu_assert("x0 stays into x1", dton_rec(dton_work, 0)->j == 1);
     mu_assert("record stay col", dton_work->substs.recs[0].j == 1);
-    mu_assert("dir_mult", dton_rec(dton_work, 0)->dir_mult == -1.0 / 3.0);
-    mu_assert("dir_shift", dton_rec(dton_work, 0)->dir_shift == 1.0 / 3.0);
+    mu_assert("direct mult", dton_rec(dton_work, 0)->mult == -1.0 / 3.0);
+    mu_assert("direct shift", dton_rec(dton_work, 0)->shift == 1.0 / 3.0);
     mu_assert("loser deferred", dton_rows->len == 1 && dton_rows->data[0] == 1);
 
     dton_compose(dton_work, dton_rows);
@@ -311,7 +311,7 @@ static char *test_dton_pivot_large()
     mu_assert("one claim", dton_work->substs.n_recs == 1 && dton_rows->len == 0);
     mu_assert("x0 substituted",
               dton_rec(dton_work, 0)->k == 0 && dton_rec(dton_work, 0)->j == 1);
-    mu_assert("multiplier -1e-3", dton_rec(dton_work, 0)->dir_mult == -1e-3);
+    mu_assert("multiplier -1e-3", dton_rec(dton_work, 0)->mult == -1e-3);
 
     dton_workspace_free(dton_work);
     free_presolver(presolver);
