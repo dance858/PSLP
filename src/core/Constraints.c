@@ -44,7 +44,7 @@ Constraints *constraints_new(Matrix *A, Matrix *AT, double *lhs, double *rhs,
     constraints->AT = AT;
     constraints->AT_slots.cap = NULL;
     constraints->AT_slots_valid = false;
-    constraints->row_edits = (RowEdits) {.rebuild_frac = ROW_EDITS_REBUILD_FRAC};
+    constraints->row_edits = (RowEdits){.rebuild_frac = ROW_EDITS_REBUILD_FRAC};
     constraints->bounds = bounds;
     constraints->state = state;
     constraints->row_tags = row_tags;
