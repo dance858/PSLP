@@ -25,18 +25,31 @@
 
 static int counter_dton = 0;
 
-/* The claim record of column k (must be claimed in the current round). */
-static const DtonSubst *dton_rec(const DtonWorkspace *dton_work, int k)
+/* The substitution of column k (must be claimed in the current round). */
+static const Substitution *dton_subst(const DtonWorkspace *dton_work, int k)
 {
-    assert(dton_work->substs.col_subst[k] >= 0);
-    return dton_work->substs.recs + dton_work->substs.col_subst[k];
+    assert(dton_work->round->subst_of_col[k] >= 0);
+    return dton_work->round->substs + dton_work->round->subst_of_col[k];
 }
 
-/* The chain depth of column k's record after composition. */
-static int dton_depth(const DtonWorkspace *dton_work, int k)
+/* The claim of column k (must be claimed in the current round). */
+static const DtonClaim *dton_claim_of(const DtonWorkspace *dton_work, int k)
 {
-    assert(dton_work->substs.col_subst[k] >= 0);
-    return dton_work->substs.depth[dton_work->substs.col_subst[k]];
+    assert(dton_work->round->subst_of_col[k] >= 0);
+    return dton_work->claims + dton_work->round->subst_of_col[k];
+}
+
+/* The place of column k's substitution in the order of the composed round. */
+static int dton_rank(const DtonWorkspace *dton_work, int k)
+{
+    const SubstRound *round = dton_work->round;
+    assert(round->subst_of_col[k] >= 0);
+    int rank = 0;
+    while (round->order[rank] != round->subst_of_col[k])
+    {
+        rank++;
+    }
+    return rank;
 }
 
 /* Workspace lifecycle: allocated with the presolver, sized by the problem, freed
@@ -66,8 +79,8 @@ static char *test_dton_workspace()
 
     Work *work = presolver->prob->constraints->state->work;
     mu_assert("dton workspace must be allocated", work->dton != NULL);
-    mu_assert("workspace n_rows mismatch", work->dton->n_rows == n_rows);
-    mu_assert("workspace n_cols mismatch", work->dton->n_cols == n_cols);
+    mu_assert("workspace n_rows mismatch", work->dton->round->n_rows == n_rows);
+    mu_assert("workspace n_cols mismatch", work->dton->round->n_cols == n_cols);
 
     run_presolver(presolver);
     mu_assert("dton workspace must be freed after presolve", work->dton == NULL);
@@ -155,22 +168,22 @@ static char *test_dton_claim_conflict()
     iVec *dton_rows = presolver->prob->constraints->state->dton_rows;
     mu_assert("claim", dton_claim(presolver->prob, dton_work));
 
-    mu_assert("one column claimed", dton_work->substs.n_recs == 1);
-    mu_assert("x0 claimed", dton_work->substs.recs[0].k == 0);
-    mu_assert("x0 owned by r0", dton_rec(dton_work, 0)->owner == 0);
-    mu_assert("record owner", dton_work->substs.recs[0].owner == 0);
-    mu_assert("x0 stays into x1", dton_rec(dton_work, 0)->j == 1);
-    mu_assert("record stay col", dton_work->substs.recs[0].j == 1);
-    mu_assert("direct mult", dton_rec(dton_work, 0)->mult == -1.0 / 3.0);
-    mu_assert("direct shift", dton_rec(dton_work, 0)->shift == 1.0 / 3.0);
+    mu_assert("one column claimed", dton_work->round->n_substs == 1);
+    mu_assert("x0 claimed", dton_work->round->substs[0].k == 0);
+    mu_assert("x0 owned by r0", dton_subst(dton_work, 0)->row == 0);
+    mu_assert("record owner", dton_work->round->substs[0].row == 0);
+    mu_assert("x0 stays into x1", dton_claim_of(dton_work, 0)->j == 1);
+    mu_assert("record stay col", dton_work->claims[0].j == 1);
+    mu_assert("direct mult", dton_subst(dton_work, 0)->mult == -1.0 / 3.0);
+    mu_assert("direct shift", dton_subst(dton_work, 0)->shift == 1.0 / 3.0);
     mu_assert("loser deferred", dton_rows->len == 1 && dton_rows->data[0] == 1);
 
-    dton_compose(dton_work, dton_rows);
-    mu_assert("still one eliminated", dton_work->substs.n_recs == 1);
-    mu_assert("composed target", dton_rec(dton_work, 0)->target == 1);
-    mu_assert("composed mult", dton_rec(dton_work, 0)->mult == -1.0 / 3.0);
-    mu_assert("composed shift", dton_rec(dton_work, 0)->shift == 1.0 / 3.0);
-    mu_assert("depth 0", dton_depth(dton_work, 0) == 0);
+    dton_compose(dton_work);
+    mu_assert("still one eliminated", dton_work->round->n_substs == 1);
+    mu_assert("composed target", dton_subst(dton_work, 0)->target == 1);
+    mu_assert("composed mult", dton_subst(dton_work, 0)->mult == -1.0 / 3.0);
+    mu_assert("composed shift", dton_subst(dton_work, 0)->shift == 1.0 / 3.0);
+    mu_assert("order", dton_rank(dton_work, 0) == 0);
     mu_assert("compose defers nothing here", dton_rows->len == 1);
 
     dton_workspace_free(dton_work);
@@ -205,26 +218,26 @@ static char *test_dton_chain_depth2()
     iVec *dton_rows = presolver->prob->constraints->state->dton_rows;
     mu_assert("claim", dton_claim(presolver->prob, dton_work));
 
-    mu_assert("two columns claimed", dton_work->substs.n_recs == 2);
+    mu_assert("two columns claimed", dton_work->round->n_substs == 2);
     mu_assert("no deferrals", dton_rows->len == 0);
-    mu_assert("x0 -> x1", dton_rec(dton_work, 0)->j == 1);
-    mu_assert("x1 -> x2", dton_rec(dton_work, 1)->j == 2);
+    mu_assert("x0 -> x1", dton_claim_of(dton_work, 0)->j == 1);
+    mu_assert("x1 -> x2", dton_claim_of(dton_work, 1)->j == 2);
 
-    dton_compose(dton_work, dton_rows);
+    dton_compose(dton_work);
 
     // x1 = -0.5 x2 + 2, depth 0
-    mu_assert("x1 target", dton_rec(dton_work, 1)->target == 2);
-    mu_assert("x1 mult", dton_rec(dton_work, 1)->mult == -0.5);
-    mu_assert("x1 shift", dton_rec(dton_work, 1)->shift == 2.0);
-    mu_assert("x1 depth", dton_depth(dton_work, 1) == 0);
+    mu_assert("x1 target", dton_subst(dton_work, 1)->target == 2);
+    mu_assert("x1 mult", dton_subst(dton_work, 1)->mult == -0.5);
+    mu_assert("x1 shift", dton_subst(dton_work, 1)->shift == 2.0);
+    mu_assert("x1 comes first", dton_rank(dton_work, 1) == 0);
 
     // x0 = -x1 + 1 = 0.5 x2 - 1, depth 1
-    mu_assert("x0 target", dton_rec(dton_work, 0)->target == 2);
-    mu_assert("x0 mult", dton_rec(dton_work, 0)->mult == 0.5);
-    mu_assert("x0 shift", dton_rec(dton_work, 0)->shift == -1.0);
-    mu_assert("x0 depth", dton_depth(dton_work, 0) == 1);
+    mu_assert("x0 target", dton_subst(dton_work, 0)->target == 2);
+    mu_assert("x0 mult", dton_subst(dton_work, 0)->mult == 0.5);
+    mu_assert("x0 shift", dton_subst(dton_work, 0)->shift == -1.0);
+    mu_assert("x0 comes after its target x1", dton_rank(dton_work, 0) == 1);
 
-    mu_assert("both survive composition", dton_work->substs.n_recs == 2);
+    mu_assert("both survive composition", dton_work->round->n_substs == 2);
     mu_assert("compose defers nothing", dton_rows->len == 0);
 
     dton_workspace_free(dton_work);
@@ -233,9 +246,9 @@ static char *test_dton_chain_depth2()
     return 0;
 }
 
-/* A 2-cycle x0 -> x1 -> x0: the node with the larger owner row (x1,
-   owned by r1) is un-eliminated and its row deferred; the remaining link
-   composes onto the now-surviving x1. */
+/* A 2-cycle x0 -> x1 -> x0: the walk from x0 reaches the claim of x1 (by
+   r1) last, so that one is dropped and the remaining link composes onto the
+   now-surviving x1. The round leaves r1 as a singleton row. */
 static char *test_dton_cycle_break()
 {
     // r0: 2 x0 + x1 = 0 (claims x0), r1: x0 + 2 x1 = 0 (claims x1)
@@ -259,23 +272,37 @@ static char *test_dton_cycle_break()
     iVec *dton_rows = presolver->prob->constraints->state->dton_rows;
     mu_assert("claim", dton_claim(presolver->prob, dton_work));
 
-    mu_assert("both columns claimed", dton_work->substs.n_recs == 2);
-    mu_assert("cycle x0 -> x1", dton_rec(dton_work, 0)->j == 1);
-    mu_assert("cycle x1 -> x0", dton_rec(dton_work, 1)->j == 0);
+    mu_assert("both columns claimed", dton_work->round->n_substs == 2);
+    mu_assert("cycle x0 -> x1", dton_claim_of(dton_work, 0)->j == 1);
+    mu_assert("cycle x1 -> x0", dton_claim_of(dton_work, 1)->j == 0);
     mu_assert("no claim deferrals", dton_rows->len == 0);
 
-    dton_compose(dton_work, dton_rows);
+    dton_compose(dton_work);
 
-    mu_assert("one column survives the break", dton_work->substs.n_recs == 1);
-    mu_assert("x0 stays eliminated", dton_work->substs.recs[0].k == 0);
-    mu_assert("record depth filled", dton_work->substs.depth[0] == 0);
-    mu_assert("x1 un-eliminated", dton_work->substs.col_subst[1] < 0);
-    mu_assert("broken owner deferred",
-              dton_rows->len == 1 && dton_rows->data[0] == 1);
-    mu_assert("x0 composes onto x1", dton_rec(dton_work, 0)->target == 1);
-    mu_assert("x0 mult", dton_rec(dton_work, 0)->mult == -0.5);
-    mu_assert("x0 shift", dton_rec(dton_work, 0)->shift == 0.0);
-    mu_assert("x0 depth", dton_depth(dton_work, 0) == 0);
+    mu_assert("one column survives the break", dton_work->round->n_substs == 1);
+    mu_assert("x0 stays eliminated", dton_work->round->substs[0].k == 0);
+    mu_assert("x1 un-eliminated", dton_work->round->subst_of_col[1] < 0);
+    mu_assert("x0 composes onto x1", dton_subst(dton_work, 0)->target == 1);
+    mu_assert("x0 mult", dton_subst(dton_work, 0)->mult == -0.5);
+    mu_assert("x0 shift", dton_subst(dton_work, 0)->shift == 0.0);
+    mu_assert("order", dton_rank(dton_work, 0) == 0);
+
+    /* the rest of the round: r1 = x0 + 2 x1 becomes 1.5 x1 = 0 */
+    Problem *prob = presolver->prob;
+    Constraints *constraints = prob->constraints;
+    const State *state = constraints->state;
+    const Matrix *A = constraints->A;
+    dton_cascade(prob, dton_work);
+    mu_assert("bounds", dton_transfer_bounds(prob, dton_work) == UNCHANGED);
+    mu_assert("records", dton_record(prob, dton_work) == UNCHANGED);
+    subst_apply(prob, dton_work->round);
+    mu_assert("r0 left", HAS_TAG(constraints->row_tags[0], R_TAG_INACTIVE));
+    mu_assert("r1 is a singleton row", state->row_sizes[1] == 1 &&
+                                           A->i[A->p[1].start] == 1 &&
+                                           A->x[A->p[1].start] == 1.5);
+    mu_assert("r1 on the singleton worklist",
+              state->ston_rows->len == 1 && state->ston_rows->data[0] == 1);
+    mu_assert("no doubleton row left", dton_rows->len == 0);
 
     dton_workspace_free(dton_work);
     free_presolver(presolver);
@@ -308,10 +335,10 @@ static char *test_dton_pivot_large()
     iVec *dton_rows = presolver->prob->constraints->state->dton_rows;
     mu_assert("claim", dton_claim(presolver->prob, dton_work));
 
-    mu_assert("one claim", dton_work->substs.n_recs == 1 && dton_rows->len == 0);
-    mu_assert("x0 substituted",
-              dton_rec(dton_work, 0)->k == 0 && dton_rec(dton_work, 0)->j == 1);
-    mu_assert("multiplier -1e-3", dton_rec(dton_work, 0)->mult == -1e-3);
+    mu_assert("one claim", dton_work->round->n_substs == 1 && dton_rows->len == 0);
+    mu_assert("x0 substituted", dton_subst(dton_work, 0)->k == 0 &&
+                                    dton_claim_of(dton_work, 0)->j == 1);
+    mu_assert("multiplier -1e-3", dton_subst(dton_work, 0)->mult == -1e-3);
 
     dton_workspace_free(dton_work);
     free_presolver(presolver);
@@ -1372,18 +1399,19 @@ static char *test_dton_record_growth()
     Constraints *constraints = ps->prob->constraints;
     DtonWorkspace *dton_work = constraints->state->work->dton;
 
-    mu_assert("initial capacity below the round", dton_work->substs.cap < N);
+    mu_assert("initial capacity below the round", dton_work->round->cap < N);
 
     remove_dton_eq_rows(ps->prob);
 
-    mu_assert("records grew", dton_work->substs.cap >= N);
+    mu_assert("records grew", dton_work->round->cap >= N);
     for (int i = 0; i < N; ++i)
     {
         mu_assert("every row eliminated",
                   HAS_TAG(constraints->row_tags[i], R_TAG_INACTIVE));
         mu_assert("odd columns eliminated",
                   HAS_TAG(constraints->col_tags[2 * i + 1], C_TAG_INACTIVE));
-        mu_assert("claim state reset", dton_work->substs.col_subst[2 * i + 1] == -1);
+        mu_assert("claim state reset",
+                  dton_work->round->subst_of_col[2 * i + 1] == -1);
     }
     mu_assert("matrix empty", constraints->A->nnz == 0);
     DEBUG(run_debugger(constraints, false));
@@ -2234,8 +2262,8 @@ static char *test_dton_cascade_postsolve()
 
 /* The kernels on a 3-row staircase: the first pass claims x1 (row 0), the
    cascade claims x2 (row 1, virtual row 2 x0 - 2 x2 = 0) and x3 (row 2,
-   virtual row 3 x0 - 3 x3 = 0), each one deeper than the records its row held,
-   and the order lists them deepest first. */
+   virtual row 3 x0 - 3 x3 = 0), each one after the substitutions its row
+   held in the order of the round. */
 static char *test_dton_cascade_kernel()
 {
     DtonLP lp;
@@ -2250,39 +2278,38 @@ static char *test_dton_cascade_kernel()
     dton_workspace_init(dton_work, presolver->prob->constraints->state->work);
     iVec *dton_rows = presolver->prob->constraints->state->dton_rows;
     mu_assert("claim", dton_claim(presolver->prob, dton_work));
-    dton_compose(dton_work, dton_rows);
+    dton_compose(dton_work);
     mu_assert("first pass claims x1 alone",
-              dton_work->substs.n_recs == 1 && dton_rec(dton_work, 1)->owner == 0);
+              dton_work->round->n_substs == 1 && dton_subst(dton_work, 1)->row == 0);
 
     dton_cascade(presolver->prob, dton_work);
-    const DtonSubsts *substs = &dton_work->substs;
-    mu_assert("cascade claims x2 and x3", substs->n_recs == 3);
+    const SubstRound *round = dton_work->round;
+    mu_assert("cascade claims x2 and x3", round->n_substs == 3);
     mu_assert("nothing deferred", dton_rows->len == 0);
 
-    const DtonSubst *r2 = dton_rec(dton_work, 2);
-    mu_assert("x2 owned by row 1 into x0", r2->owner == 1 && r2->j == 0);
-    mu_assert("x2 virtual row", r2->aik == -2.0 && r2->aij == 2.0 && r2->rhs == 0.0);
-    mu_assert("x2 map", r2->target == 0 && r2->mult == 1.0 && r2->shift == 0.0);
-    mu_assert("x2 depth", dton_depth(dton_work, 2) == 1);
+    const Substitution *s2 = dton_subst(dton_work, 2);
+    const DtonClaim *c2 = dton_claim_of(dton_work, 2);
+    mu_assert("x2 owned by row 1 into x0", s2->row == 1 && c2->j == 0);
+    mu_assert("x2 virtual row", c2->aik == -2.0 && c2->aij == 2.0 && c2->rhs == 0.0);
+    mu_assert("x2 map", s2->target == 0 && s2->mult == 1.0 && s2->shift == 0.0);
 
-    const DtonSubst *r3 = dton_rec(dton_work, 3);
-    mu_assert("x3 owned by row 2 into x0", r3->owner == 2 && r3->j == 0);
-    mu_assert("x3 virtual row", r3->aik == -3.0 && r3->aij == 3.0 && r3->rhs == 0.0);
-    mu_assert("x3 depth", dton_depth(dton_work, 3) == 2);
-    mu_assert("x1 depth", dton_depth(dton_work, 1) == 0);
+    const Substitution *s3 = dton_subst(dton_work, 3);
+    const DtonClaim *c3 = dton_claim_of(dton_work, 3);
+    mu_assert("x3 owned by row 2 into x0", s3->row == 2 && c3->j == 0);
+    mu_assert("x3 virtual row", c3->aik == -3.0 && c3->aij == 3.0 && c3->rhs == 0.0);
 
-    mu_assert("order deepest first", substs->order[0] == substs->col_subst[3] &&
-                                         substs->order[1] == substs->col_subst[2] &&
-                                         substs->order[2] == substs->col_subst[1]);
+    mu_assert("order x1, x2, x3", dton_rank(dton_work, 1) == 0 &&
+                                      dton_rank(dton_work, 2) == 1 &&
+                                      dton_rank(dton_work, 3) == 2);
 
     for (int j = 0; j < 4; ++j)
     {
-        mu_assert("target marks reset", dton_work->col_to_target[j] == -1);
+        mu_assert("x0 is the one target", subst_is_target(round, j) == (j == 0));
     }
-    mu_assert("claimed columns counted per row (zeroed by dton_apply)",
-              dton_work->claimed_in_row[0] == 1 &&
-                  dton_work->claimed_in_row[1] == 2 &&
-                  dton_work->claimed_in_row[2] == 3);
+    mu_assert("the cascade leaves no counts",
+              dton_work->n_counted == 0 && dton_work->claimed_in_row[0] == 0 &&
+                  dton_work->claimed_in_row[1] == 0 &&
+                  dton_work->claimed_in_row[2] == 0);
 
     dton_workspace_free(dton_work);
     free_presolver(presolver);
@@ -2368,12 +2395,12 @@ static char *test_dton_cascade_protected_target()
     size_t worklist_len = dton_rows->len;
     memcpy(worklist, dton_rows->data, worklist_len * sizeof(int));
     mu_assert("claim", dton_claim(prob, dton_work));
-    dton_compose(dton_work, dton_rows);
-    mu_assert("x0 claimed into h",
-              dton_work->substs.n_recs == 1 && dton_rec(dton_work, 0)->j == 3);
+    dton_compose(dton_work);
+    mu_assert("x0 claimed into h", dton_work->round->n_substs == 1 &&
+                                       dton_claim_of(dton_work, 0)->j == 3);
     dton_cascade(prob, dton_work);
-    mu_assert("r1 waits", dton_work->substs.n_recs == 1 && dton_rows->len == 0);
-    mu_assert("target mark reset", dton_work->col_to_target[3] == -1);
+    mu_assert("r1 waits", dton_work->round->n_substs == 1 && dton_rows->len == 0);
+    mu_assert("h is a target", subst_is_target(dton_work->round, 3));
     dton_workspace_free(dton_work);
 
     // the kernels consumed the worklist: restore it for the full call, which
@@ -2467,10 +2494,10 @@ static char *test_dton_cascade_infeasible_transfer()
     size_t worklist_len = dton_rows->len;
     memcpy(worklist, dton_rows->data, worklist_len * sizeof(int));
     mu_assert("claim", dton_claim(prob, dton_work));
-    dton_compose(dton_work, dton_rows);
+    dton_compose(dton_work);
     dton_cascade(prob, dton_work);
     mu_assert("x0 and x1 claimed",
-              dton_work->substs.n_recs == 2 && dton_rec(dton_work, 1)->owner == 1);
+              dton_work->round->n_substs == 2 && dton_subst(dton_work, 1)->row == 1);
     dton_workspace_free(dton_work);
 
     // the kernels consumed the worklist: restore it for the full call

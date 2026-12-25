@@ -23,85 +23,39 @@
    DtonsEq*.c files and included by the unit tests. */
 
 #include "DtonsEq.h"
-#include "SparseAccumulator.h"
-#include "iVec.h"
+#include "Substitution.h"
 #include <stdbool.h>
 #include <stddef.h>
-#include <stdint.h>
-struct Matrix;
 struct Problem;
 struct Work;
 
-/* One substitution of the round: row 'owner' eliminates column k. Appended in
-   claim order. substs.col_subst[k] indexes it (-1 when k is not claimed). */
-typedef struct DtonSubst
+/* What a claim keeps besides its substitution in the round: the doubleton row
+   aij * x_j + aik * x_k = rhs that gives the substitution of x_k. For a claim
+   of dton_claim that is the row of A, for a claim of dton_cascade the row as
+   the round leaves it. */
+typedef struct DtonClaim
 {
-    int k;      /* substituted column */
-    int owner;  /* owner row */
-    int j;      /* direct stay column */
-    int target; /* composed survivor of the round */
-    double aik; /* owner row: aij * x_j + aik * x_k = rhs */
+    int j; /* stay column */
+    double aik;
     double aij;
-    double mult; /* x_k = shift + mult * x_target. The direct link onto x_j
-                    until dton_compose. */
-    double shift;
-    double rhs; /* right-hand side of the owner row as the record sees it */
-} DtonSubst;
+    double rhs;
+} DtonClaim;
 
-/* Phases 1-2: the round's substitutions in claim order, compacted after
-   composition to the still-eliminated columns. */
-typedef struct DtonSubsts
-{
-    DtonSubst *recs; /* [cap] */
-    int *depth;      /* [cap] chain depth after composition. A record of
-                        dton_cascade gets a rank above every earlier record. */
-    int *order;      /* [cap] record indices by descending chain depth */
-    int *succ; /* [cap] compute_chain_depths input: record of the stay column */
-    int *drop_priority; /* [cap] compute_chain_depths input: owner row */
-    int *stamp;         /* [cap] compute_chain_depths scratch */
-    int cap;
-    int n_recs;
-    int n_first;    /* records [n_first, n_recs) were claimed by dton_cascade */
-    int *col_subst; /* [n_cols] record index of a claimed column, -1 otherwise. Reset
-                       through recs. */
-} DtonSubsts;
-
-/* Scratch for the doubleton eliminator (work->dton). It is per round or per
-   row and is reset through the round's own lists. */
+/* Scratch for the doubleton eliminator (work->dton). */
 typedef struct DtonWorkspace
 {
-    int n_rows; /* rows of A at allocation */
-    int n_cols; /* cols of A at allocation */
-    DtonSubsts substs;
-    int *col_to_target;   /* [n_cols] index of a surviving column in the row edit,
-                             -1 otherwise. Also the marks of dton_cascade. */
-    uint64_t *swept_rows; /* [ceil(n_rows / 64)] bitmap of the rows the round sweeps.
-                             Zero between rounds. */
-    SparseAccumulator acc;
-    int *sort_aux;       /* [n_cols] scratch of the sweep's sort_ints, borrowed */
-    int *claimed_in_row; /* [n_rows] claimed columns per row, counted by
-                            dton_cascade and zeroed by dton_apply */
-    int *cand_rows;      /* [n_rows] dton_cascade's stack of candidate rows,
-                            borrowed */
+    SubstRound *round;   /* the substitutions of the round's claims, owned */
+    DtonClaim *claims;   /* [round->cap] indexed like the substitutions */
+    int *claimed_in_row; /* [n_rows] claimed columns per row, zero outside
+                            dton_cascade */
+    int *counted_rows;   /* [n_rows] the rows with a nonzero count, borrowed */
+    int n_counted;
+    int *cand_rows; /* [n_rows] dton_cascade's stack of candidate rows,
+                       borrowed */
 } DtonWorkspace;
 
-/* Accumulator flag: a substitution contributed to the column. */
-#define DTON_ACC_MODIFIED ((uint8_t) 1)
-
-/* Number of 64-bit words in a bitmap of n_bits bits. */
-static inline int bitmap_words(int n_bits)
-{
-    return (n_bits + 63) / 64;
-}
-
-/* Sets bit 'index' of a bitmap. */
-static inline void bitmap_set(uint64_t *bits, int index)
-{
-    bits[index / 64] |= (uint64_t) 1 << (index % 64);
-}
-
-/* Points the borrowed per-column arrays at the presolver's shared scratch and
-   initializes them. Once per call of the eliminator, before any kernel runs. */
+/* Points the borrowed arrays at the presolver's shared scratch and empties the
+   round. Once per call of the eliminator, before any kernel runs. */
 void dton_workspace_init(DtonWorkspace *dton_work, struct Work *work);
 
 /* The sparser column of a doubleton equality row is eliminated unless its
@@ -132,51 +86,35 @@ void dton_tighten_columns(struct Problem *prob);
    edit changed. */
 void dton_tighten_changed_columns(struct Problem *prob);
 
-/* Reserves the round's per-record arrays, and the changed columns of its row
-   edit, for n_records records. False if an allocation fails. */
-bool dton_reserve_records(struct Problem *prob, DtonWorkspace *dton_work,
-                          size_t n_records);
+/* Makes room for n claims per round. False if an allocation fails. */
+bool dton_reserve_claims(struct Problem *prob, DtonWorkspace *dton_work, size_t n);
 
 /* The flags of a column pair for dton_choose_subst_qp: in_P[t] when column t is
    in P, sub[t] when it can be substituted into the other one without fill-in. */
 void dton_P_flags(const struct Problem *prob, int col0, int col1, bool *in_P,
                   bool *sub);
 
-/* Appends the record of row i eliminating column k into column j, where
-   aij x_j + aik x_k = rhs is the row as the record sees it, with the direct
-   link as its chain. Returns the index of the record. */
-int dton_push_record(DtonWorkspace *dton_work, int i, int k, int j, double aik,
-                     double aij, double rhs);
-
 /* Phase 1: claims the substituted column of every eliminable row and leaves
-   the rows it defers on the worklist. False if the round's records could not
-   be reserved. */
+   the rows it defers on the worklist. A claim is the substitution of the
+   column by the row's other column, which another row may have claimed. False
+   if the round could not be reserved. */
 bool dton_claim(struct Problem *prob, DtonWorkspace *dton_work);
 
-/* Phase 2: composes the substitution chains and breaks cycles. The owner row
-   of a broken link is appended to the worklist 'dton_rows'. */
-void dton_compose(DtonWorkspace *dton_work, iVec *dton_rows);
+/* Phase 2: composes the claims onto columns that stay and breaks cycles, see
+   subst_compose. The row of a dropped claim stays in the problem. */
+void dton_compose(DtonWorkspace *dton_work);
 
 /* Phase 2b: claims the rows that the round's substitutions turn into doubleton
-   equalities, cascade after cascade, and appends their records to the depths
-   and the order. */
+   equalities, cascade after cascade. */
 void dton_cascade(struct Problem *prob, DtonWorkspace *dton_work);
 
-/* Accumulates row 'row' of A with the round's substitutions applied (phase 4's
-   view of the row) into dton_work->acc. Returns the shift of the row's sides. */
-double dton_accumulate_row(DtonWorkspace *dton_work, const struct Matrix *A,
-                           int row);
-
-/* Phase 3: transfers the bounds of the first-pass eliminated columns onto
+/* Phase 3: transfers the bounds of the columns claimed by dton_claim onto
    their stay columns. INFEASIBLE if a transfer contradicts a bound. */
 PresolveStatus dton_transfer_bounds(struct Problem *prob, DtonWorkspace *dton_work);
 
-/* Phase 3b: emits the postsolve records of the round. A record claimed by
+/* Phase 3b: emits the postsolve records of the round. A column claimed by
    dton_cascade transfers its bounds here, right before its own records.
-   INFEASIBLE if such a transfer contradicts a bound. */
+   INFEASIBLE if such a transfer contradicts a bound. Phase 4 is subst_apply. */
 PresolveStatus dton_record(struct Problem *prob, DtonWorkspace *dton_work);
-
-/* Phase 4: applies the round to the constraints and the objective. */
-void dton_apply(struct Problem *prob, DtonWorkspace *dton_work);
 
 #endif

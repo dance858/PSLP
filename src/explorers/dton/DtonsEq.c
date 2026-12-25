@@ -29,17 +29,11 @@ DtonWorkspace *dton_workspace_new(size_t n_rows, size_t n_cols)
 {
     DtonWorkspace *dton_work = (DtonWorkspace *) ps_calloc(1, sizeof(DtonWorkspace));
     RETURN_PTR_IF_NULL(dton_work, NULL);
-    dton_work->n_rows = (int) n_rows;
-    dton_work->n_cols = (int) n_cols;
 
-    dton_work->swept_rows = (uint64_t *) ps_calloc(
-        (size_t) bitmap_words(dton_work->n_rows), sizeof(uint64_t));
-    dton_work->acc.value = (double *) ps_malloc(n_cols, sizeof(double));
-    dton_work->acc.flags = (uint8_t *) ps_malloc(n_cols, sizeof(uint8_t));
+    dton_work->round = subst_round_new(n_rows, n_cols);
     dton_work->claimed_in_row = (int *) ps_calloc(n_rows, sizeof(int));
 
-    if (!dton_work->swept_rows || !dton_work->acc.value || !dton_work->acc.flags ||
-        !dton_work->claimed_in_row)
+    if (!dton_work->round || !dton_work->claimed_in_row)
     {
         dton_workspace_free(dton_work);
         return NULL;
@@ -51,15 +45,8 @@ DtonWorkspace *dton_workspace_new(size_t n_rows, size_t n_cols)
 void dton_workspace_free(DtonWorkspace *dton_work)
 {
     RETURN_IF_NULL(dton_work);
-    PS_FREE(dton_work->substs.recs);
-    PS_FREE(dton_work->substs.depth);
-    PS_FREE(dton_work->substs.order);
-    PS_FREE(dton_work->substs.succ);
-    PS_FREE(dton_work->substs.drop_priority);
-    PS_FREE(dton_work->substs.stamp);
-    PS_FREE(dton_work->swept_rows);
-    PS_FREE(dton_work->acc.value);
-    PS_FREE(dton_work->acc.flags);
+    subst_round_free(dton_work->round);
+    PS_FREE(dton_work->claims);
     PS_FREE(dton_work->claimed_in_row);
     PS_FREE(dton_work);
 }
@@ -67,21 +54,10 @@ void dton_workspace_free(DtonWorkspace *dton_work)
 /* no allocation but initialization */
 void dton_workspace_init(DtonWorkspace *dton_work, Work *work)
 {
-    int n_cols = dton_work->n_cols;
-    int *col_subst = work->iwork1_max_nrows_ncols;
-    int *col_to_target = work->iwork2_max_nrows_ncols;
-    for (int k = 0; k < n_cols; ++k)
-    {
-        col_subst[k] = -1;
-        col_to_target[k] = -1;
-    }
-    dton_work->substs.col_subst = col_subst;
-    dton_work->col_to_target = col_to_target;
-    dton_work->sort_aux = work->mappings->cols;
+    subst_round_init(dton_work->round, work);
     dton_work->cand_rows = work->mappings->rows;
-    sparse_accumulator_init(&dton_work->acc, work->radix_aux, dton_work->acc.value,
-                            dton_work->acc.flags, work->iwork_n_cols,
-                            (size_t) dton_work->n_cols);
+    dton_work->counted_rows = work->iwork_n_rows;
+    dton_work->n_counted = 0;
 }
 
 PresolveStatus remove_dton_eq_rows(Problem *prob)
@@ -109,9 +85,9 @@ PresolveStatus remove_dton_eq_rows(Problem *prob)
            holds the rows of the next round: the ones the round defers and
            the doubleton rows it creates. */
         bool progress = dton_claim(prob, dton_work);
-        dton_compose(dton_work, dton_rows);
+        dton_compose(dton_work);
         dton_cascade(prob, dton_work);
-        progress = progress && dton_work->substs.n_recs > 0;
+        progress = progress && dton_work->round->n_substs > 0;
 
         if (progress)
         {
@@ -127,15 +103,8 @@ PresolveStatus remove_dton_eq_rows(Problem *prob)
                 return INFEASIBLE;
             }
 
-            /* apply the round to A and A transpose */
-            dton_apply(prob, dton_work);
-
-            /* clear the substituted columns for the next round. */
-            for (int idx = 0; idx < dton_work->substs.n_recs; ++idx)
-            {
-                dton_work->substs.col_subst[dton_work->substs.recs[idx].k] = -1;
-            }
-            dton_work->substs.n_recs = 0;
+            /* apply the round to the constraints and the objective */
+            subst_apply(prob, dton_work->round);
         }
 
         /* Without progress the deferred rows are the ones the round cannot
