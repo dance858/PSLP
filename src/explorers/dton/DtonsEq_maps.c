@@ -17,7 +17,6 @@
  */
 
 #include "Bounds.h"
-#include "Chains.h"
 #include "Constraints.h"
 #include "CoreTransformations.h"
 #include "DtonsEq_internal.h"
@@ -86,26 +85,14 @@ int dton_choose_subst_qp(const double *row_vals, int col_size0, int col_size1,
     return sub0 ? 0 : 1;
 }
 
-bool dton_reserve_records(Problem *prob, DtonWorkspace *dton_work, size_t n_records)
+bool dton_reserve_claims(Problem *prob, DtonWorkspace *dton_work, size_t n)
 {
-    if (n_records <= (size_t) dton_work->substs.cap)
+    if (n <= (size_t) dton_work->round->cap)
     {
         return true;
     }
-    bool ok = true;
-    ok &= ps_grow(&dton_work->substs.recs, n_records, sizeof(DtonSubst));
-    ok &= ps_grow(&dton_work->substs.order, n_records, sizeof(int));
-    ok &= ps_grow(&dton_work->substs.succ, n_records, sizeof(int));
-    ok &= ps_grow(&dton_work->substs.drop_priority, n_records, sizeof(int));
-    ok &= ps_grow(&dton_work->substs.depth, n_records, sizeof(int));
-    ok &= ps_grow(&dton_work->substs.stamp, n_records, sizeof(int));
-    ok &= row_edits_reserve(prob->constraints, n_records);
-    if (!ok)
-    {
-        return false;
-    }
-    dton_work->substs.cap = (int) n_records;
-    return true;
+    return ps_grow(&dton_work->claims, n, sizeof(DtonClaim)) &&
+           subst_reserve(prob->constraints, dton_work->round, n);
 }
 
 void dton_P_flags(const Problem *prob, int col0, int col1, bool *in_P, bool *sub)
@@ -129,25 +116,6 @@ void dton_P_flags(const Problem *prob, int col0, int col1, bool *in_P, bool *sub
     }
 }
 
-int dton_push_record(DtonWorkspace *dton_work, int i, int k, int j, double aik,
-                     double aij, double rhs)
-{
-    assert(dton_work->substs.n_recs < dton_work->substs.cap);
-    int idx = dton_work->substs.n_recs++;
-    DtonSubst *rec = dton_work->substs.recs + idx;
-    rec->k = k;
-    rec->owner = i;
-    rec->j = j;
-    rec->aik = aik;
-    rec->aij = aij;
-    rec->target = j;
-    rec->mult = -aij / aik;
-    rec->shift = rhs / aik;
-    rec->rhs = rhs;
-    dton_work->substs.col_subst[k] = idx;
-    return idx;
-}
-
 /* For every doubleton equality row, choose one column to substitute. If the chosen
    column is already claimed by another row, the row is deferred to the next round:
    the deferred rows are the ones left on the worklist. */
@@ -160,16 +128,14 @@ bool dton_claim(Problem *prob, DtonWorkspace *dton_work)
     const int *row_sizes = state->row_sizes;
     const int *col_sizes = state->col_sizes;
     iVec *dton_rows = state->dton_rows;
+    SubstRound *round = dton_work->round;
     size_t n_rows = dton_rows->len;
     size_t n_deferred = 0;
 
-    dton_work->substs.n_recs = 0;
+    int i, col0, col1, subst;
 
-    int i, col0, col1, subst, stay, k;
-
-    /* Every worklist row claims at most one record, and the changed surviving
-       columns are bounded by the records. */
-    if (!dton_reserve_records(prob, dton_work, n_rows))
+    /* every worklist row claims at most one column */
+    if (!dton_reserve_claims(prob, dton_work, n_rows))
     {
         iVec_clear_no_resize(dton_rows);
         return false;
@@ -205,114 +171,55 @@ bool dton_claim(Problem *prob, DtonWorkspace *dton_work)
 
         /* the row cannot be eliminated, or the col this row wants to
            substitute is already claimed by another row */
-        if (subst < 0 || dton_work->substs.col_subst[cols[subst]] >= 0)
+        if (subst < 0 || round->subst_of_col[cols[subst]] >= 0)
         {
             dton_rows->data[n_deferred++] = i;
             continue;
         }
-        stay = 1 - subst;
-        k = cols[subst];
+        int k = cols[subst];
+        int j = cols[1 - subst];
+        double aik = vals[subst];
+        double aij = vals[1 - subst];
 
-        /* store information about the substitution */
-        dton_push_record(dton_work, i, k, cols[stay], vals[subst], vals[stay],
-                         rhs[i]);
+        /* x_k = (rhs - aij * x_j) / aik, and another row may claim x_j */
+        int idx = subst_push(round, k, j, i, -aij / aik, rhs[i] / aik);
+        dton_work->claims[idx] = (DtonClaim){j, aik, aij, rhs[i]};
     }
     dton_rows->len = n_deferred;
     return true;
 }
 
-/* Map substituted columns onto the round's survivors. Cycles are broken by
-   ignoring the substitution done by the row with largest index. The row
-   for the ignored substitution is appended to the worklist 'dton_rows'. */
-void dton_compose(DtonWorkspace *dton_work, iVec *dton_rows)
+/* Composes the substitutions of the claims and renumbers the claims with them.
+   A cycle is broken by dropping one of its claims, see subst_compose.
+   That row stays in the problem and is no doubleton after the round: its other
+   column is substituted along the rest of the cycle, which ends at the column
+   of the dropped claim. */
+void dton_compose(DtonWorkspace *dton_work)
 {
-    DtonSubst *recs = dton_work->substs.recs;
-    int *col_subst = dton_work->substs.col_subst;
-    int *succ = dton_work->substs.succ;
-    int *depth = dton_work->substs.depth;
-    int *order = dton_work->substs.order;
-    int *drop_priority = dton_work->substs.drop_priority;
-    int *stamp = dton_work->substs.stamp;
-    int n_recs = dton_work->substs.n_recs;
+    SubstRound *round = dton_work->round;
+    int *old_index = dton_work->cand_rows; /* free until dton_cascade */
 
-    /* succ[i] is the index of the substitution that eliminates the stay column
-       of substitution i, or -1 if no substitution eliminates the stay column */
-    for (int i = 0; i < n_recs; ++i)
+    if (subst_compose(round, old_index) == 0)
     {
-        succ[i] = col_subst[recs[i].j];
-        drop_priority[i] = recs[i].owner;
+        return;
     }
-
-    /* break cycles by ignoring the substitution done by the row with largest idx */
-    int *dropped = dton_work->cand_rows; /* free until dton_cascade */
-    int n_dropped = compute_chain_depths(n_recs, succ, drop_priority, depth, order,
-                                         dropped, stamp, dton_work->acc.touched);
-
-    // -----------------------------------------------------------------------------
-    //  map every eliminated col onto the surviving col at the end of its chain
-    // -----------------------------------------------------------------------------
-    int n_kept = n_recs - n_dropped;
-    for (int ii = n_kept - 1; ii >= 0; --ii)
+    for (int idx = 0; idx < round->n_substs; ++idx)
     {
-        int idx = order[ii];
-        /* a record of depth 0 keeps its direct link */
-        if (depth[idx] > 0)
-        {
-            DtonSubst *rec = recs + idx;
-            const DtonSubst *child = recs + succ[idx];
-            double direct = rec->mult;
-            rec->target = child->target;
-            rec->mult = direct * child->mult;
-            rec->shift = direct * child->shift + rec->shift;
-        }
-    }
-
-    // -----------------------------------------------------------------------
-    // reset ignored substitutions and remove the ignored records
-    // -----------------------------------------------------------------------
-    for (int ii = 0; ii < n_dropped; ++ii)
-    {
-        int idx = dropped[ii];
-        col_subst[recs[idx].k] = -1;
-        iVec_append(dton_rows, recs[idx].owner);
-    }
-
-    int *new_index = stamp;
-    int out = 0;
-    for (int idx = 0; idx < n_recs; ++idx)
-    {
-        if (depth[idx] == CHAINS_DROPPED)
-        {
-            continue;
-        }
-        recs[out] = recs[idx];
-        depth[out] = depth[idx];
-        col_subst[recs[out].k] = out;
-        new_index[idx] = out++;
-    }
-    dton_work->substs.n_recs = out;
-    dton_work->substs.n_first = out;
-    for (int ii = 0; ii < n_kept; ++ii)
-    {
-        order[ii] = new_index[order[ii]];
+        dton_work->claims[idx] = dton_work->claims[old_index[idx]];
     }
 }
 
-/* Transfers the bounds of a record's eliminated column x_k onto its stay
-   column x_j through the row as the record sees it, aij * x_j + aik * x_k =
-   rhs (row owner of A for a first-pass record), given in column order for the
-   postsolve record. Returns INFEASIBLE when a transferred bound contradicts the
-   bounds of x_j, UNCHANGED otherwise. A transferred bound may be huge: it
-   replaces the bound of x_k, so it is not redundant and cannot be skipped the
-   way propagation skips a huge implied bound. */
-static PresolveStatus dton_transfer_bounds_rec(Constraints *constraints,
-                                               const DtonSubst *rec)
+/* Transfers the bounds of the claimed column x_k onto its stay column x_j
+   through the doubleton row of the claim, aij * x_j + aik * x_k = rhs, given
+   in column order for the postsolve record. INFEASIBLE when a transferred
+   bound contradicts the bounds of x_j. A huge transferred bound is kept: it
+   replaces the bound of x_k, so it is not redundant. */
+static PresolveStatus dton_transfer_bounds_claim(Constraints *constraints, int i,
+                                                 int k, const DtonClaim *claim)
 {
-    int i = rec->owner;
-    int j = rec->j;
-    int k = rec->k;
-    double aij = rec->aij;
-    double aik = rec->aik;
+    int j = claim->j;
+    double aij = claim->aij;
+    double aik = claim->aik;
     const Bound *bound_k = constraints->bounds + k;
     ColTag col_tag_k = constraints->col_tags[k];
     int cols[2] = {k < j ? k : j, k < j ? j : k};
@@ -324,7 +231,7 @@ static PresolveStatus dton_transfer_bounds_rec(Constraints *constraints,
 
     if (!HAS_TAG(col_tag_k, C_TAG_LB_INF))
     {
-        double bound = sub_cancelling(rec->rhs, aik * bound_k->lb) / aij;
+        double bound = sub_cancelling(claim->rhs, aik * bound_k->lb) / aij;
         status = same_sign ? update_ub_with_row(constraints, j, bound, i, cols, vals,
                                                 2 HUGE_BOUND_IS_OK)
                            : update_lb_with_row(constraints, j, bound, i, cols, vals,
@@ -334,7 +241,7 @@ static PresolveStatus dton_transfer_bounds_rec(Constraints *constraints,
 
     if (!HAS_TAG(col_tag_k, C_TAG_UB_INF))
     {
-        double bound = sub_cancelling(rec->rhs, aik * bound_k->ub) / aij;
+        double bound = sub_cancelling(claim->rhs, aik * bound_k->ub) / aij;
         status = same_sign ? update_lb_with_row(constraints, j, bound, i, cols, vals,
                                                 2 HUGE_BOUND_IS_OK)
                            : update_ub_with_row(constraints, j, bound, i, cols, vals,
@@ -343,42 +250,35 @@ static PresolveStatus dton_transfer_bounds_rec(Constraints *constraints,
     return status;
 }
 
-/* Transfers the bounds of each first-pass eliminated column onto its direct
-   stay column, one link at a time in descending chain depth, so each transfer
-   sees the bounds tightened by the deeper links. A composed transfer would
-   break dual complementarity on chains. A record of dton_cascade transfers in
-   dton_record instead, right before its own records. Returns INFEASIBLE at the
-   first contradicting transfer, UNCHANGED otherwise. */
+/* Transfers the bounds of each column claimed by dton_claim onto its stay
+   column, one doubleton row at a time and a column before its stay column: a
+   composed transfer would break dual complementarity on chains. A column
+   claimed by dton_cascade transfers in dton_record instead. INFEASIBLE at the
+   first contradicting transfer. */
 PresolveStatus dton_transfer_bounds(Problem *prob, DtonWorkspace *dton_work)
 {
     Constraints *constraints = prob->constraints;
-    const DtonSubst *recs = dton_work->substs.recs;
-    const int *order = dton_work->substs.order;
+    const SubstRound *round = dton_work->round;
 
-    for (int ii = 0; ii < dton_work->substs.n_recs; ++ii)
+    /* the order of the round, backwards */
+    for (int ii = round->n_composed - 1; ii >= 0; --ii)
     {
-        assert(ii == 0 || dton_work->substs.depth[order[ii - 1]] >=
-                              dton_work->substs.depth[order[ii]]);
-        if (order[ii] >= dton_work->substs.n_first)
-        {
-            continue;
-        }
-        PresolveStatus status =
-            dton_transfer_bounds_rec(constraints, recs + order[ii]);
+        int idx = round->order[ii];
+        const Substitution *subst = round->substs + idx;
+        PresolveStatus status = dton_transfer_bounds_claim(
+            constraints, subst->row, subst->k, dton_work->claims + idx);
         RETURN_IF_INFEASIBLE(status);
     }
     return UNCHANGED;
 }
 
-/* Postsolve records, three per eliminated column k with owner row i
-   and survivor s: ADDED_ROWS(i, column k, aik), SUB_COL_DTON(k, s, mult,
-   shift) and DELETED_ROW(i, c_k / aik). Replayed in reverse they give x_k and
-       y_i = (c_k - sum_{r != i} a_rk y_r) / a_ik,
-   where the sum includes the owner rows whose stay column is k and the owner
-   rows claimed in dton_cascade that held k. Those records are deeper, so the
-   columns are emitted by ascending depth and replayed deepest first. A column in P
-   (row k of P is the diagonal P_kk alone) adds P_kk x_k / a_ik to y_i through a
-   DELETED_ROW_ZK record, saved first and hence replayed last. */
+/* Postsolve records, three per eliminated column k with owner row i and
+   survivor s: ADDED_ROWS(i, column k, aik), SUB_COL_DTON(k, s, mult, shift)
+   and DELETED_ROW(i, c_k / aik). Replayed in reverse they give x_k and
+       y_i = (c_k - sum_{r != i} a_rk y_r) / a_ik.
+   The sum needs y of the owner rows that held k, so the columns are emitted
+   in the order of the round. A column in P adds P_kk x_k / a_ik to y_i through
+   a DELETED_ROW_ZK record, saved first and hence replayed last. */
 PresolveStatus dton_record(Problem *prob, DtonWorkspace *dton_work)
 {
     Constraints *constraints = prob->constraints;
@@ -386,21 +286,23 @@ PresolveStatus dton_record(Problem *prob, DtonWorkspace *dton_work)
     const double *c = prob->obj->c;     /* pre-round objective */
     const Matrix *P = prob->obj->P;     /* pre-round, NULL for an LP */
     const State *state = constraints->state;
+    const SubstRound *round = dton_work->round;
     PostsolveInfo *info = state->postsolve_info;
 
-    /* ascending depth: order lists the substitutions by descending depth */
-    for (int ii = dton_work->substs.n_recs - 1; ii >= 0; --ii)
+    for (int ii = 0; ii < round->n_substs; ++ii)
     {
-        int idx = dton_work->substs.order[ii];
-        const DtonSubst *rec = dton_work->substs.recs + idx;
-        int k = rec->k;
-        int i = rec->owner;
-        double aik = rec->aik;
+        int idx = round->order[ii];
+        const Substitution *subst = round->substs + idx;
+        int k = subst->k;
+        int i = subst->row;
+        double aik = dton_work->claims[idx].aik;
 
-        /* a cascade record transfers its bounds here, see dton_transfer_bounds */
-        if (idx >= dton_work->substs.n_first)
+        /* a claim of dton_cascade transfers its bounds here, see
+           dton_transfer_bounds */
+        if (idx >= round->n_composed)
         {
-            PresolveStatus status = dton_transfer_bounds_rec(constraints, rec);
+            PresolveStatus status = dton_transfer_bounds_claim(
+                constraints, i, k, dton_work->claims + idx);
             RETURN_IF_INFEASIBLE(status);
         }
 
@@ -423,7 +325,8 @@ PresolveStatus dton_record(Problem *prob, DtonWorkspace *dton_work)
             save_retrieval_deleted_row_zk(info, i, k, aik, P->x[P->p[k].start]);
         }
         save_retrieval_added_rows(info, i, rows, col_vals, (size_t) len, aik);
-        save_retrieval_sub_col_dton(info, k, rec->target, rec->mult, rec->shift);
+        save_retrieval_sub_col_dton(info, k, subst->target, subst->mult,
+                                    subst->shift);
         save_retrieval_deleted_row(info, i, c[k] / aik);
     }
     return UNCHANGED;

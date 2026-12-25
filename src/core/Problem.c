@@ -232,15 +232,16 @@ void sub_var_in_obj(Problem *prob, const double *vals, const int *cols, int len,
     obj->offset += rhs * ratio;
 }
 
-void sub_var_in_obj_dton(Objective *obj, int subst, int stay, double mult,
-                         double shift)
+void sub_affine_var_in_obj(Objective *obj, int subst, int stay, double mult,
+                           double shift)
 {
     obj->c[stay] = add_cancelling(obj->c[stay], mult * obj->c[subst]);
     obj->offset += shift * obj->c[subst];
     obj->c[subst] = 0.0;
 }
 
-void sub_diag_var_in_obj_dton(Problem *prob, int k, int t, double mult, double shift)
+void sub_affine_diag_var_in_obj(Problem *prob, int k, int t, double mult,
+                                double shift)
 {
     Objective *obj = prob->obj;
     Matrix *P = obj->P;

@@ -23,15 +23,15 @@
 #include "Problem.h"
 #include "State.h"
 #include "Tags.h"
-#include <string.h>
 
-/* Phase 2b of a round. A row that the sweep of phase 4 would turn into a
-   doubleton equality is claimed in this round instead of the next one. */
+/* Phase 2b of a round. A row that subst_apply would turn into a doubleton
+   equality is claimed in this round instead of the next one. */
 
 /* Column k is eliminated this round. Every row holding k loses one more
    column, so the row's count of claimed columns grows by one. A row that is
    left with exactly two unclaimed columns and is an equality joins the
-   candidates. The count never shrinks, so a row joins at most once. */
+   candidates. The count never shrinks, so a row joins at most once. A row
+   that gets its first count joins counted_rows. */
 static void dton_walk_column(DtonWorkspace *dton_work,
                              const Constraints *constraints, int k, int *n_cand)
 {
@@ -44,7 +44,10 @@ static void dton_walk_column(DtonWorkspace *dton_work,
     {
         int s = AT->i[jj];
         assert(!HAS_TAG(row_tags[s], R_TAG_INACTIVE));
-        claimed_in_row[s]++;
+        if (claimed_in_row[s]++ == 0)
+        {
+            dton_work->counted_rows[dton_work->n_counted++] = s;
+        }
         if (row_sizes[s] - claimed_in_row[s] == 2 && HAS_TAG(row_tags[s], R_TAG_EQ))
         {
             dton_work->cand_rows[(*n_cand)++] = s;
@@ -54,28 +57,26 @@ static void dton_walk_column(DtonWorkspace *dton_work,
 
 /* Claims row s if the round's substitutions turn it into a doubleton equality
    whose chosen column can be eliminated this round. Returns the index of the new
-   record, or -1 when the row waits for the next round. */
+   substitution, or -1 when the row waits for the next round. */
 static int dton_cascade_claim(Problem *prob, DtonWorkspace *dton_work, int s)
 {
     Constraints *constraints = prob->constraints;
     const Matrix *A = constraints->A;
     const int *col_sizes = constraints->state->col_sizes;
-    DtonSubsts *substs = &dton_work->substs;
-    const int *col_to_target = dton_work->col_to_target;
-    SparseAccumulator *acc = &dton_work->acc;
+    SubstRound *round = dton_work->round;
+    SparseAccumulator *acc = &round->acc;
 
     assert(constraints->lhs[s] == constraints->rhs[s] &&
            !IS_ABS_INF(constraints->rhs[s]));
 
-    /* the row as the sweep will leave it: a doubleton keeps two entries */
-    double side_shift = dton_accumulate_row(dton_work, A, s);
+    /* the row as the round leaves it: a doubleton keeps two entries */
+    double side_shift = subst_accumulate_row(round, A, s);
     int cols[2];
     int n_kept = 0;
     for (int ii = 0; ii < acc->n_touched; ++ii)
     {
         int col = acc->touched[ii];
-        bool modified = acc->flags[col] == DTON_ACC_MODIFIED;
-        if (!modified || acc->value[col] != 0.0)
+        if (subst_keeps_entry(acc, col))
         {
             if (n_kept < 2)
             {
@@ -102,48 +103,42 @@ static int dton_cascade_claim(Problem *prob, DtonWorkspace *dton_work, int s)
     int subst = dton_choose_subst_qp(vals, col_sizes[cols[0]], col_sizes[cols[1]],
                                      in_P[0], in_P[1], sub[0], sub[1]);
 
-    /* The chosen column must be unclaimed and no record's surviving column, since
-       the postsolve reads it from the pre-round transpose. */
-    if (subst < 0 || substs->col_subst[cols[subst]] >= 0 ||
-        col_to_target[cols[subst]] >= 0)
+    /* The chosen column must be unclaimed and no target of the round, since the
+       postsolve reads it from the pre-round transpose. */
+    if (subst < 0 || round->subst_of_col[cols[subst]] >= 0 ||
+        subst_is_target(round, cols[subst]))
     {
         return -1;
     }
     int k = cols[subst];
+    int j = cols[1 - subst];
     assert(acc->flags[k] == 0); /* pristine coefficient */
 
-    if (substs->n_recs == substs->cap &&
-        !dton_reserve_records(prob, dton_work, 2 * (size_t) substs->cap))
+    if (round->n_substs == round->cap &&
+        !dton_reserve_claims(prob, dton_work, 2 * (size_t) round->cap))
     {
         return -1;
     }
-    /* the row's claimed columns were claimed earlier, so the record ranks above
-       every record before it */
-    int idx = dton_push_record(dton_work, s, k, cols[1 - subst], vals[subst],
-                               vals[1 - subst], rhs);
-    dton_work->col_to_target[cols[1 - subst]] = 0;
-    assert(substs->n_first > 0);
-    int below = idx == substs->n_first ? substs->depth[substs->order[0]]
-                                       : substs->depth[idx - 1];
-    substs->depth[idx] = below + 1;
+
+    /* x_k = (rhs - aij * x_j) / aik, and x_j stays. The row held columns of
+       earlier claims, so this one comes after them in the order of the round. */
+    double aik = vals[subst];
+    double aij = vals[1 - subst];
+    int idx = subst_push_late(round, k, j, s, -aij / aik, rhs / aik);
+    dton_work->claims[idx] = (DtonClaim){j, aik, aij, rhs};
     return idx;
 }
 
-/* The surviving columns are marked in col_to_target while the cascade runs.
-   claimed_in_row keeps the counts of the round for dton_apply. */
 void dton_cascade(Problem *prob, DtonWorkspace *dton_work)
 {
     Constraints *constraints = prob->constraints;
     const int *row_sizes = constraints->state->row_sizes;
-    DtonSubsts *substs = &dton_work->substs;
-    int *col_to_target = dton_work->col_to_target;
-    int n_first = substs->n_recs;
+    const SubstRound *round = dton_work->round;
     int n_cand = 0;
 
-    for (int idx = 0; idx < n_first; ++idx)
+    for (int idx = 0; idx < round->n_composed; ++idx)
     {
-        col_to_target[substs->recs[idx].target] = 0;
-        dton_walk_column(dton_work, constraints, substs->recs[idx].k, &n_cand);
+        dton_walk_column(dton_work, constraints, round->substs[idx].k, &n_cand);
     }
 
     while (n_cand > 0)
@@ -157,23 +152,14 @@ void dton_cascade(Problem *prob, DtonWorkspace *dton_work)
         int idx = dton_cascade_claim(prob, dton_work, s);
         if (idx >= 0)
         {
-            dton_walk_column(dton_work, constraints, substs->recs[idx].k, &n_cand);
+            dton_walk_column(dton_work, constraints, round->substs[idx].k, &n_cand);
         }
     }
 
-    /* reset the marks through the records. dton_apply zeroes the counts when
-       it walks the same columns. */
-    for (int idx = 0; idx < substs->n_recs; ++idx)
+    /* the counts are zero between cascades */
+    for (int ii = 0; ii < dton_work->n_counted; ++ii)
     {
-        col_to_target[substs->recs[idx].target] = -1;
+        dton_work->claimed_in_row[dton_work->counted_rows[ii]] = 0;
     }
-
-    /* the cascade records lead the order, latest first */
-    int n_cascade = substs->n_recs - n_first;
-    memmove(substs->order + n_cascade, substs->order,
-            (size_t) n_first * sizeof(int));
-    for (int ii = 0; ii < n_cascade; ++ii)
-    {
-        substs->order[ii] = substs->n_recs - 1 - ii;
-    }
+    dton_work->n_counted = 0;
 }
